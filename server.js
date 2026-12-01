@@ -42,6 +42,7 @@ const listadosRoutes = require('./routes/listadosRoutes');
 const notasRoutes = require('./routes/notasRoutes');
 const scriptsRoutes = require('./routes/scriptsRoutes');
 const alertasRoutes = require('./routes/alertasRoutes');
+const envioComprobanteRoutes = require('./routes/envioComprobanteRoutes');
 
 
 // ==============================================
@@ -358,6 +359,7 @@ app.get('/', (req, res) => {
             notas: '/notas',
             scripts: '/scripts',
             alertas: '/alertas',
+            envioComprobante: '/envio-comprobante',
             
             // Sistema
             health: '/health',
@@ -389,6 +391,7 @@ app.use('/listados', listadosRoutes);
 app.use('/notas', notasRoutes);
 app.use('/scripts', scriptsRoutes);
 app.use('/alertas', alertasRoutes);
+app.use('/envio-comprobante', envioComprobanteRoutes);
 app.use('/', scriptsRoutes);
 
 
@@ -474,6 +477,11 @@ const server = app.listen(port, '0.0.0.0', async () => {
     console.log(`   - Metrics: http://localhost:${port}/metrics`);
     console.log(`   - API Docs: http://localhost:${port}/`);
     console.log('='.repeat(60) + '\n');
+
+    try {
+        const whatsappEmpresa = require('./services/whatsappEmpresaService');
+        whatsappEmpresa.iniciarSiHaySesion().catch(() => {});
+    } catch (_) { /* baileys opcional hasta instalar */ }
 });
 
 // Requests largas (CAE/AFIP puede tardar ~60s): evitar cierre prematuro del socket HTTP

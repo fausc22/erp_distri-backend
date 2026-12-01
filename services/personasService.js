@@ -7,6 +7,7 @@ const { invalidate } = require('../utils/cache');
 const { validarDatosCliente, normalizarCuit } = require('../utils/validadoresCliente');
 const { SQL_VENTA_RECIBE_DATOS_CLIENTE } = require('../utils/propagacionCliente');
 const { recalcularYActualizarTotalesPedido } = require('./pedidosService');
+const { normalizarTelefonoLocal, emailValido } = require('../utils/telefonoWhatsapp');
 
 const nuevoCliente = async (req, res) => {
     const { nombre, nombre_alternativo, condicion_iva, cuit, dni, direccion, ciudad, provincia, telefono, email, ciudad_id, validado_afip } = req.body;
@@ -804,9 +805,111 @@ const consultaAfip = async (req, res) => {
     return res.status(mockRes.statusCode).json(mockRes._body);
 };
 
+/**
+ * Actualiza solo teléfono y/o email del cliente (para habilitar envío de factura).
+ * Body: { telefono?, email? } — al menos uno.
+ */
+const actualizarContactoCliente = async (req, res) => {
+    const clienteId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(clienteId) || clienteId <= 0) {
+        return res.status(400).json({ success: false, message: 'Cliente inválido' });
+    }
+
+    const bodyTel = req.body?.telefono;
+    const bodyMail = req.body?.email;
+    if (bodyTel === undefined && bodyMail === undefined) {
+        return res.status(400).json({ success: false, message: 'Indicá teléfono y/o email' });
+    }
+
+    let telefonoGuardar;
+    let emailGuardar;
+
+    if (bodyTel !== undefined) {
+        const raw = String(bodyTel || '').trim();
+        if (!raw) {
+            telefonoGuardar = '';
+        } else {
+            const n = normalizarTelefonoLocal(raw);
+            if (!n.ok) {
+                return res.status(400).json({ success: false, message: n.error });
+            }
+            telefonoGuardar = n.local;
+        }
+    }
+
+    if (bodyMail !== undefined) {
+        const raw = String(bodyMail || '').trim();
+        if (!raw) {
+            emailGuardar = '';
+        } else {
+            const e = emailValido(raw);
+            if (!e.ok) {
+                return res.status(400).json({ success: false, message: e.error });
+            }
+            emailGuardar = e.email;
+        }
+    }
+
+    try {
+        const [rows] = await dbPool.query('SELECT id, telefono, email, nombre FROM clientes WHERE id = ?', [clienteId]);
+        if (!rows.length) {
+            return res.status(404).json({ success: false, message: 'Cliente no encontrado' });
+        }
+
+        const sets = [];
+        const params = [];
+        if (telefonoGuardar !== undefined) {
+            sets.push('telefono = ?');
+            params.push(telefonoGuardar);
+        }
+        if (emailGuardar !== undefined) {
+            sets.push('email = ?');
+            params.push(emailGuardar);
+        }
+        params.push(clienteId);
+
+        await dbPool.query(`UPDATE clientes SET ${sets.join(', ')} WHERE id = ?`, params);
+
+        // Propagar teléfono a pedidos no facturados (mismo criterio que actualizarCliente)
+        if (telefonoGuardar !== undefined) {
+            await dbPool.query(
+                `UPDATE pedidos SET cliente_telefono = ? WHERE cliente_id = ? AND estado <> 'Facturado'`,
+                [telefonoGuardar, clienteId]
+            );
+            await dbPool.query(
+                `UPDATE ventas SET cliente_telefono = ? WHERE cliente_id = ?`,
+                [telefonoGuardar, clienteId]
+            );
+        }
+
+        try { invalidate('clientes:*'); } catch (_) { /* ignore */ }
+
+        const [fresh] = await dbPool.query(
+            'SELECT id, nombre, telefono, email FROM clientes WHERE id = ?',
+            [clienteId]
+        );
+
+        await auditarOperacion(req, {
+            accion: 'UPDATE',
+            tabla: 'clientes',
+            registroId: clienteId,
+            detallesAdicionales: `Contacto actualizado (tel/mail) — ${fresh[0]?.nombre || clienteId}`
+        });
+
+        return res.json({
+            success: true,
+            cliente: fresh[0]
+        });
+    } catch (error) {
+        console.error('Error actualizando contacto cliente:', error);
+        return res.status(500).json({ success: false, message: 'Error al guardar el contacto' });
+    }
+};
+
 module.exports = {
     nuevoCliente,
     actualizarCliente,
+    actualizarContactoCliente,
     buscarCliente,
     obtenerTodosClientes,
     obtenerClientePorId,

@@ -1,7 +1,7 @@
 /**
  * migraciones.js
  *
- * Aplica M001–M018 en orden sobre la BD del .env actual.
+ * Aplica M001–M019 en orden sobre la BD del .env actual.
  * No hardcodea credenciales. No imprime passwords.
  * Salta migraciones ya registradas en schema_migrations.
  *

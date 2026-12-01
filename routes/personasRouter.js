@@ -56,6 +56,13 @@ router.put('/actualizar-cliente/:id',
     personasController.actualizarCliente
 );
 
+router.patch('/cliente/:id/contacto',
+    requireEmployee,
+    authorizeRole(['GERENTE', 'VENDEDOR']),
+    middlewareAuditoria({ accion: 'UPDATE', tabla: 'clientes', incluirBody: true }),
+    personasController.actualizarContactoCliente
+);
+
 // Consulta AFIP por DNI o CUIT (Padrón Alcance 13 + Constancia de Inscripción)
 router.post('/consulta-afip',
     requireEmployee,
