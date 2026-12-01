@@ -1712,7 +1712,8 @@ const ventaDirecta = async (req, res) => {
             console.log('📋 [Venta Directa] Paso 1: Creando pedido...');
 
             const productosProcesados = await enriquecerLineasConFlete(connection, productos, (producto) => producto.id);
-            assertDocumentoNoMixtoFlete(productosProcesados);
+            // La venta directa admite mercadería y flete en el mismo comprobante.
+            // El reporte financiero clasifica el documento completo como flete.
             
             // ✅ Importes desde líneas del body (fuente única); total clampado ≤ neto+IVA (descuento global).
             const lineSubtotal = productosProcesados.reduce((acc, p) => acc + (Number(p.subtotal) || 0), 0);

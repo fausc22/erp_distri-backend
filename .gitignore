@@ -19,3 +19,6 @@ arca-microservice/certs/
 
 # Tickets WSAA generados en runtime (@arcasdk/core)
 storage/arca-tickets/
+
+# Sesión WhatsApp empresa (Baileys)
+storage/whatsapp-empresa-auth/
