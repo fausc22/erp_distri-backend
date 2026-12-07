@@ -66,7 +66,8 @@ function formatearDia(iso) {
  */
 function resolverPeriodoFletes(body) {
   const b = body || {};
-  const unSoloMes = b.mes != null && b.anio != null && b.mesDesde == null && b.mesHasta == null;
+  const tieneRango = b.mesDesde != null || b.mesHasta != null || b.anioDesde != null || b.anioHasta != null;
+  const unSoloMes = !tieneRango && b.mes != null && b.anio != null;
 
   const mesDesde = entero(unSoloMes ? b.mes : (b.mesDesde ?? b.mes));
   const anioDesde = entero(unSoloMes ? b.anio : (b.anioDesde ?? b.anio));

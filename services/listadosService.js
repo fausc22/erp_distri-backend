@@ -197,7 +197,14 @@ const generarPdfReporteFletes = async (req, res) => {
     }
 
     try {
-        console.log(`📄 Generando Listado de Fletes ${periodo.desde} a ${periodo.hasta}...`);
+        console.log(`📄 Generando Listado de Fletes ${periodo.desde} a ${periodo.hasta}...`, {
+            mes: req.body?.mes,
+            anio: req.body?.anio,
+            mesDesde: req.body?.mesDesde,
+            anioDesde: req.body?.anioDesde,
+            mesHasta: req.body?.mesHasta,
+            anioHasta: req.body?.anioHasta
+        });
         const startTime = Date.now();
 
         const query = `

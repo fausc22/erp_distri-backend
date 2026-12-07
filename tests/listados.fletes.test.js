@@ -19,6 +19,20 @@ test('septiembre a noviembre cierra el 30 de noviembre', () => {
   assert.deepEqual(periodo.meses.map((m) => m.clave), ['2026-09', '2026-10', '2026-11']);
 });
 
+test('mes y anio junto con el rango no achican el período al primer mes', () => {
+  const periodo = resolverPeriodoFletes({
+    mes: 9,
+    anio: 2026,
+    mesDesde: 9,
+    anioDesde: 2026,
+    mesHasta: 11,
+    anioHasta: 2026
+  });
+  assert.equal(periodo.desde, '2026-09-01');
+  assert.equal(periodo.hasta, '2026-11-30');
+  assert.equal(periodo.meses.length, 3);
+});
+
 test('un solo mes sigue aceptando mes y anio', () => {
   const periodo = resolverPeriodoFletes({ mes: '10', anio: '2026' });
   assert.equal(periodo.desde, '2026-10-01');
