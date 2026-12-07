@@ -316,7 +316,7 @@ class PdfGenerator {
     }
 
     opcionesPdfPagina(pdfOptions) {
-        return {
+        const pagina = {
             format: pdfOptions.format || 'A4',
             printBackground: pdfOptions.printBackground !== false,
             margin: pdfOptions.margin || {
@@ -326,6 +326,9 @@ class PdfGenerator {
                 left: '6mm'
             }
         };
+        if (pdfOptions.landscape) pagina.landscape = true;
+        if (pdfOptions.preferCSSPageSize) pagina.preferCSSPageSize = true;
+        return pagina;
     }
 
     async generatePdfFromHtml(htmlContent, options = {}, sesion = null) {
@@ -2396,7 +2399,9 @@ class PdfGenerator {
         );
 
         const seccionesHTML = (datos.meses || []).map((mes) => {
-            const filas = mes.comprobantes.map((item) => this.filaMontosFlete(
+            const filas = (mes.comprobantes || []).length === 0
+                ? '<tr><td class="vacio" colspan="8">Sin comprobantes de flete en este mes</td></tr>'
+                : mes.comprobantes.map((item) => this.filaMontosFlete(
                 `<td>${this.escaparHtml(this.formatearFecha(item.fecha))}</td>` +
                 `<td>${this.escaparHtml(item.comprobante)}${item.mixta ? ' *' : ''}</td>` +
                 `<td>${this.escaparHtml(item.numero)}</td>` +
@@ -2416,6 +2421,7 @@ class PdfGenerator {
             );
 
             return `
+                <div class="mes-bloque">
                 <h3 class="mes-titulo">${this.escaparHtml(mes.nombre)}</h3>
                 <table class="table">
                     <thead>
@@ -2435,6 +2441,7 @@ class PdfGenerator {
                         ${totalMes}
                     </tbody>
                 </table>
+                </div>
             `;
         }).join('');
 
@@ -2448,7 +2455,10 @@ class PdfGenerator {
         reemplazar('{{secciones}}', seccionesHTML);
         reemplazar('{{nota_mixtas}}', notaMixtas);
 
-        return await this.generatePdfFromHtml(htmlTemplate);
+        return await this.generatePdfFromHtml(htmlTemplate, {
+            landscape: true,
+            preferCSSPageSize: true
+        });
     }
 
     // ✅ GENERAR PDF - Lista de Precios por Categorías

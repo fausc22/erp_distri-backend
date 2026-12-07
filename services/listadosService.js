@@ -262,9 +262,7 @@ const generarPdfReporteFletes = async (req, res) => {
             cantidadComprobantes: listado.cantidadComprobantes,
             hayMixtas: listado.hayMixtas,
             resumen: listado.meses.map(aPesos),
-            meses: listado.meses
-                .filter((m) => m.cantidad > 0)
-                .map((m) => ({
+            meses: listado.meses.map((m) => ({
                     ...aPesos(m),
                     comprobantes: m.comprobantes.map((c) => ({
                         ...c,
