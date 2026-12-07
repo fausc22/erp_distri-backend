@@ -122,52 +122,56 @@ function sumar(items, campo) {
 }
 
 /**
- * Agrupa comprobantes por mes. Los importes entran sin signo y la nota de crédito resta.
- * `lineas_otras` > 0 marca factura mixta: la fila igual informa solo el flete.
+ * Una fila por línea de flete, agrupadas por mes. La nota de crédito resta.
+ * `cantidad` de cada mes y del total cuenta comprobantes distintos, no líneas.
  */
-function armarListadoFletes(filas, periodo) {
+function armarListadoFletes(lineas, periodo) {
   const porMes = new Map(periodo.meses.map((m) => [m.clave, []]));
 
-  const ordenadas = [...(filas || [])].sort(compararFilasLibroIva);
+  // sort es estable: dentro de un mismo comprobante se conserva el orden de las líneas.
+  const ordenadas = [...(lineas || [])].sort(compararFilasLibroIva);
   for (const fila of ordenadas) {
     const lista = porMes.get(String(fila.periodo || '').slice(0, 7));
     if (!lista) continue;
 
     const signo = esNotaCredito(fila.tipo_doc) ? -1 : 1;
-    const neto = aCentavos(fila.neto) * signo;
+    const neto = aCentavos(fila.subtotal) * signo;
     const iva = aCentavos(fila.iva) * signo;
     lista.push({
+      venta_id: fila.venta_id,
       fecha: fila.fecha,
       comprobante: nombreComprobante(fila.tipo_doc, fila.tipo_f),
       numero: fila.numero_factura || '-',
       cliente: fila.cliente_nombre || 'Sin nombre',
       cuit: fila.cliente_cuit || '-',
+      producto: String(fila.producto_nombre || 'FLETE').replace(/\s+/g, ' ').trim(),
+      cantidad: Number(fila.cantidad) || 0,
       neto,
       iva,
-      total: neto + iva,
-      mixta: Number(fila.lineas_otras) > 0
+      total: neto + iva
     });
   }
 
   const meses = periodo.meses.map((m) => {
-    const comprobantes = porMes.get(m.clave) || [];
+    const filas = porMes.get(m.clave) || [];
     return {
       ...m,
-      comprobantes,
-      cantidad: comprobantes.length,
-      neto: sumar(comprobantes, 'neto'),
-      iva: sumar(comprobantes, 'iva'),
-      total: sumar(comprobantes, 'total')
+      lineas: filas,
+      cantidad: new Set(filas.map((f) => f.venta_id)).size,
+      neto: sumar(filas, 'neto'),
+      iva: sumar(filas, 'iva'),
+      total: sumar(filas, 'total')
     };
   });
 
+  const todos = meses.flatMap((m) => m.lineas);
   return {
     meses,
-    cantidadComprobantes: sumar(meses, 'cantidad'),
+    multiple: meses.length > 1,
+    cantidadComprobantes: new Set(todos.map((f) => f.venta_id)).size,
     neto: sumar(meses, 'neto'),
     iva: sumar(meses, 'iva'),
-    total: sumar(meses, 'total'),
-    hayMixtas: meses.some((m) => m.comprobantes.some((c) => c.mixta))
+    total: sumar(meses, 'total')
   };
 }
 

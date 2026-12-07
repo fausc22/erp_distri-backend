@@ -164,10 +164,9 @@
             border-top: 2px solid #000;
         }
 
-        .nota-mixta {
-            margin-top: 8px;
-            font-size: 9px;
-            font-style: italic;
+        .resumen-final {
+            margin-top: 16px;
+            page-break-inside: avoid;
         }
 
         .footer {
@@ -193,29 +192,14 @@
         <div class="info">
             <p><strong>Comprobantes con flete:</strong> {{cantidad_comprobantes}}</p>
             <p><strong>Qué incluye:</strong> facturas, notas de débito y notas de crédito A y B, con estado facturada. La fecha es la fecha comercial de la venta.</p>
-            <p><strong>Qué suma:</strong> neto e IVA de las líneas de flete. Una nota de crédito resta. Si el comprobante también tiene mercadería, la fila muestra solo el flete.</p>
+            <p><strong>Qué suma:</strong> neto e IVA de las líneas de flete. Una nota de crédito resta. Si el comprobante también tiene mercadería, solo se listan las líneas de flete.</p>
         </div>
 
         {{aviso_datos}}
 
-        <h3 class="seccion-titulo">Resumen por mes</h3>
-        <table class="table">
-            <thead>
-                <tr>
-                    <th>MES</th>
-                    <th>COMPROBANTES</th>
-                    <th>NETO</th>
-                    <th>IVA</th>
-                    <th>TOTAL</th>
-                </tr>
-            </thead>
-            <tbody>
-                {{resumen}}
-            </tbody>
-        </table>
-
         {{secciones}}
-        {{nota_mixtas}}
+
+        {{resumen_final}}
 
         <div class="footer">
             <p>Listado de fletes generado electrónicamente - Distribuidora Verti-Mar SRL</p>

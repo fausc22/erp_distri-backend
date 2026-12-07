@@ -190,7 +190,7 @@ const generarPdfLibroIva = async (req, res) => {
     }
 };
 
-// Listado de fletes por rango de meses. Una fila por comprobante, solo el importe de las líneas de flete.
+// Listado de fletes por rango de meses. Una fila por línea de flete; con más de un mes suma resumen y total general.
 const generarPdfReporteFletes = async (req, res) => {
     const periodo = resolverPeriodoFletes(req.body);
     if (periodo.error) {
@@ -210,6 +210,7 @@ const generarPdfReporteFletes = async (req, res) => {
 
         const query = `
             SELECT
+                vc.id AS linea_id,
                 v.id AS venta_id,
                 DATE_FORMAT(DATE(v.fecha), '%Y-%m-%d') AS fecha,
                 DATE_FORMAT(DATE(v.fecha), '%Y-%m') AS periodo,
@@ -218,10 +219,10 @@ const generarPdfReporteFletes = async (req, res) => {
                 v.tipo_doc,
                 v.cliente_nombre,
                 v.cliente_cuit,
-                SUM(CASE WHEN ${ES_LINEA_FLETE_SQL} THEN COALESCE(vc.subtotal, 0) ELSE 0 END) AS neto,
-                SUM(CASE WHEN ${ES_LINEA_FLETE_SQL} THEN COALESCE(vc.iva, 0) ELSE 0 END) AS iva,
-                SUM(CASE WHEN ${ES_LINEA_FLETE_SQL} THEN 1 ELSE 0 END) AS lineas_flete,
-                SUM(CASE WHEN NOT (${ES_LINEA_FLETE_SQL}) THEN 1 ELSE 0 END) AS lineas_otras
+                vc.producto_nombre,
+                vc.cantidad,
+                COALESCE(vc.subtotal, 0) AS subtotal,
+                COALESCE(vc.iva, 0) AS iva
             FROM ventas v
             INNER JOIN ventas_cont vc ON vc.venta_id = v.id
             LEFT JOIN productos p ON p.id = vc.producto_id
@@ -229,20 +230,12 @@ const generarPdfReporteFletes = async (req, res) => {
                 AND v.estado = 'Facturada'
                 AND UPPER(TRIM(COALESCE(v.tipo_f, ''))) IN ('A', 'B')
                 AND UPPER(TRIM(COALESCE(v.tipo_doc, 'FACTURA'))) IN ('FACTURA', 'NOTA_DEBITO', 'NOTA_CREDITO')
-            GROUP BY
-                v.id,
-                DATE_FORMAT(DATE(v.fecha), '%Y-%m-%d'),
-                DATE_FORMAT(DATE(v.fecha), '%Y-%m'),
-                v.numero_factura,
-                v.tipo_f,
-                v.tipo_doc,
-                v.cliente_nombre,
-                v.cliente_cuit
-            HAVING lineas_flete > 0
+                AND ${ES_LINEA_FLETE_SQL}
+            ORDER BY vc.id
         `;
 
-        const comprobantes = await queryPromise(query, [periodo.desde, periodo.hasta]);
-        console.log(`📊 Se encontraron ${comprobantes.length} comprobantes con flete`);
+        const lineasFlete = await queryPromise(query, [periodo.desde, periodo.hasta]);
+        console.log(`📊 Se encontraron ${lineasFlete.length} líneas de flete`);
 
         // Fecha de la última venta cargada: distingue "no hubo fletes" de "no hay datos de ese mes".
         const [ultimaFila] = await queryPromise(
@@ -253,34 +246,21 @@ const generarPdfReporteFletes = async (req, res) => {
         const avisoDatos = avisoDatosIncompletos(ultimaFila && ultimaFila.ultima, periodo, hoyIso);
         if (avisoDatos) console.warn(`⚠️ Listado de Fletes: ${avisoDatos}`);
 
-        const listado = armarListadoFletes(comprobantes, periodo);
-        const aPesos = (bloque) => ({
-            ...bloque,
-            neto: pesosDesdeCentavos(bloque.neto),
-            iva: pesosDesdeCentavos(bloque.iva),
-            total: pesosDesdeCentavos(bloque.total)
+        const listado = armarListadoFletes(lineasFlete, periodo);
+        const aPesos = (x) => ({
+            ...x,
+            neto: pesosDesdeCentavos(x.neto),
+            iva: pesosDesdeCentavos(x.iva),
+            total: pesosDesdeCentavos(x.total)
         });
 
         const pdfBuffer = await pdfGenerator.generarReporteFletes({
             periodoTexto: periodo.periodoTexto,
+            multiple: listado.multiple,
             cantidadComprobantes: listado.cantidadComprobantes,
-            hayMixtas: listado.hayMixtas,
             avisoDatos,
-            resumen: listado.meses.map(aPesos),
-            meses: listado.meses.map((m) => ({
-                    ...aPesos(m),
-                    comprobantes: m.comprobantes.map((c) => ({
-                        ...c,
-                        neto: pesosDesdeCentavos(c.neto),
-                        iva: pesosDesdeCentavos(c.iva),
-                        total: pesosDesdeCentavos(c.total)
-                    }))
-                })),
-            totales: {
-                neto: pesosDesdeCentavos(listado.neto),
-                iva: pesosDesdeCentavos(listado.iva),
-                total: pesosDesdeCentavos(listado.total)
-            }
+            meses: listado.meses.map((m) => ({ ...aPesos(m), lineas: m.lineas.map(aPesos) })),
+            totales: aPesos(listado)
         });
 
         const generationTime = Date.now() - startTime;
@@ -295,6 +275,8 @@ const generarPdfReporteFletes = async (req, res) => {
         const archivo = `Listado_Fletes_${periodo.desde}_a_${periodo.hasta}.pdf`;
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="${archivo}"`);
+        // Permite a la pantalla comprobar que el servidor entiende rangos de meses.
+        res.setHeader('X-Listado-Fletes-Version', '2');
         res.end(pdfBuffer);
     } catch (error) {
         console.error('❌ Error generando Listado de Fletes:', error);

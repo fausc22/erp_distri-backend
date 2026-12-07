@@ -52,7 +52,7 @@ test('rechaza un rango invertido o mayor a 12 meses', () => {
   );
 });
 
-test('arma el resumen por mes, resta la nota de crédito y marca la factura mixta', () => {
+test('arma el detalle por línea, resta la nota de crédito y totaliza por mes y en general', () => {
   const periodo = resolverPeriodoFletes({
     mesDesde: 9,
     anioDesde: 2026,
@@ -60,64 +60,39 @@ test('arma el resumen por mes, resta la nota de crédito y marca la factura mixt
     anioHasta: 2026
   });
 
+  const base = { tipo_f: 'A', tipo_doc: 'FACTURA', cliente_cuit: '20-1', cantidad: 1 };
   const listado = armarListadoFletes([
-    {
-      venta_id: 2,
-      fecha: '2026-09-15',
-      periodo: '2026-09',
-      numero_factura: 'A 0004-00000020',
-      tipo_f: 'A',
-      tipo_doc: 'NOTA_CREDITO',
-      cliente_nombre: 'Cliente NC',
-      cliente_cuit: '20-1',
-      neto: '100.50',
-      iva: '21.11',
-      lineas_otras: 0
-    },
-    {
-      venta_id: 1,
-      fecha: '2026-09-15',
-      periodo: '2026-09',
-      numero_factura: 'A 0004-00000010',
-      tipo_f: 'A',
-      tipo_doc: 'FACTURA',
-      cliente_nombre: 'Cliente Mixto',
-      cliente_cuit: '20-2',
-      neto: '1000.00',
-      iva: '210.00',
-      lineas_otras: 3
-    },
-    {
-      venta_id: 3,
-      fecha: '2026-11-02',
-      periodo: '2026-11',
-      numero_factura: 'B 0004-00000001',
-      tipo_f: 'B',
-      tipo_doc: 'FACTURA',
-      cliente_nombre: 'Cliente Nov',
-      cliente_cuit: '20-3',
-      neto: '50.00',
-      iva: '0.00',
-      lineas_otras: 0
-    }
+    { ...base, venta_id: 2, fecha: '2026-09-15', periodo: '2026-09', numero_factura: 'A 0004-00000020',
+      tipo_doc: 'NOTA_CREDITO', cliente_nombre: 'Cliente NC', producto_nombre: 'FLETE DEVUELTO', subtotal: '100.50', iva: '21.11' },
+    { ...base, venta_id: 1, fecha: '2026-09-15', periodo: '2026-09', numero_factura: 'A 0004-00000010',
+      cliente_nombre: 'Cliente Dos Lineas', producto_nombre: 'FLETE A ROSARIO', subtotal: '600.00', iva: '126.00' },
+    { ...base, venta_id: 1, fecha: '2026-09-15', periodo: '2026-09', numero_factura: 'A 0004-00000010',
+      cliente_nombre: 'Cliente Dos Lineas', producto_nombre: 'FLETE  A   SANTA FE', subtotal: '400.00', iva: '84.00' },
+    { ...base, venta_id: 3, fecha: '2026-11-02', periodo: '2026-11', numero_factura: 'B 0004-00000001',
+      tipo_f: 'B', cliente_nombre: 'Cliente Nov', producto_nombre: 'FLETE DE HACIENDA', subtotal: '50.00', iva: '0.00' }
   ], periodo);
 
-  assert.equal(listado.meses[0].cantidad, 2);
-  assert.equal(listado.meses[1].cantidad, 0);
+  assert.equal(listado.multiple, true);
+  // septiembre: 2 comprobantes (la factura tiene 2 líneas), octubre vacío, noviembre 1
+  assert.deepEqual(listado.meses.map((m) => m.cantidad), [2, 0, 1]);
   assert.equal(listado.meses[1].total, 0);
-  assert.equal(listado.meses[2].cantidad, 1);
+  assert.equal(listado.meses[1].lineas.length, 0);
 
+  // el orden de las líneas de una misma factura se conserva y el detalle queda limpio
   assert.deepEqual(
-    listado.meses[0].comprobantes.map((c) => c.numero),
-    ['A 0004-00000010', 'A 0004-00000020']
+    listado.meses[0].lineas.map((l) => l.producto),
+    ['FLETE A ROSARIO', 'FLETE A SANTA FE', 'FLETE DEVUELTO']
   );
-  assert.equal(listado.meses[0].comprobantes[0].mixta, true);
-  assert.equal(listado.meses[0].comprobantes[0].total, 121000);
-  assert.equal(listado.meses[0].comprobantes[1].total, -12161);
-  assert.equal(listado.meses[0].total, 121000 - 12161);
+  assert.equal(listado.meses[0].lineas[2].total, -12161);
+  assert.equal(listado.meses[0].total, 60000 + 40000 + 12600 + 8400 - 12161);
   assert.equal(listado.cantidadComprobantes, 3);
-  assert.equal(listado.total, 121000 - 12161 + 5000);
-  assert.equal(listado.hayMixtas, true);
+  assert.equal(listado.neto, 60000 + 40000 - 10050 + 5000);
+  assert.equal(listado.total, listado.meses.reduce((acc, m) => acc + m.total, 0));
+});
+
+test('con un solo mes no es múltiple', () => {
+  const periodo = resolverPeriodoFletes({ mesDesde: 10, anioDesde: 2026, mesHasta: 10, anioHasta: 2026 });
+  assert.equal(armarListadoFletes([], periodo).multiple, false);
 });
 
 test('avisa cuando la base termina antes del fin de un período ya cerrado', () => {

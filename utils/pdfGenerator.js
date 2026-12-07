@@ -2370,7 +2370,8 @@ class PdfGenerator {
         return `<tr${claseFila}>${celdasAntes}${montos}</tr>`;
     }
 
-    // Listado de fletes: resumen por mes y detalle por comprobante.
+    // Listado de fletes: detalle por línea de flete. Con más de un mes agrega, al final,
+    // el resumen de todos los meses elegidos y el total general.
     async generarReporteFletes(datos) {
         const templatePath = path.join(this.templatesPath, 'reporte_fletes.html');
 
@@ -2382,38 +2383,27 @@ class PdfGenerator {
         const reemplazar = (token, valor) => {
             htmlTemplate = htmlTemplate.split(token).join(valor);
         };
-
-        const filaResumen = (mes) => this.filaMontosFlete(
-            `<td>${this.escaparHtml(mes.nombre)}</td><td class="num">${mes.cantidad}</td>`,
-            mes.neto,
-            mes.iva,
-            mes.total
-        );
-
-        const resumenHTML = (datos.resumen || []).map(filaResumen).join('') + this.filaMontosFlete(
-            `<td>TOTAL</td><td class="num">${datos.cantidadComprobantes || 0}</td>`,
-            datos.totales.neto,
-            datos.totales.iva,
-            datos.totales.total,
-            'total-row'
-        );
+        const multiple = Boolean(datos.multiple);
+        const esc = (v) => this.escaparHtml(v);
 
         const seccionesHTML = (datos.meses || []).map((mes) => {
-            const filas = (mes.comprobantes || []).length === 0
-                ? '<tr><td class="vacio" colspan="8">Sin comprobantes de flete en este mes</td></tr>'
-                : mes.comprobantes.map((item) => this.filaMontosFlete(
-                `<td>${this.escaparHtml(this.formatearFecha(item.fecha))}</td>` +
-                `<td>${this.escaparHtml(item.comprobante)}${item.mixta ? ' *' : ''}</td>` +
-                `<td>${this.escaparHtml(item.numero)}</td>` +
-                `<td>${this.escaparHtml(item.cliente)}</td>` +
-                `<td>${this.escaparHtml(item.cuit)}</td>`,
-                item.neto,
-                item.iva,
-                item.total
-            )).join('');
+            const filas = (mes.lineas || []).length === 0
+                ? '<tr><td class="vacio" colspan="10">Sin fletes en este mes</td></tr>'
+                : mes.lineas.map((item) => this.filaMontosFlete(
+                    `<td>${esc(this.formatearFecha(item.fecha))}</td>` +
+                    `<td>${esc(item.comprobante)}</td>` +
+                    `<td>${esc(item.numero)}</td>` +
+                    `<td>${esc(item.cliente)}</td>` +
+                    `<td>${esc(item.cuit)}</td>` +
+                    `<td>${esc(item.producto)}</td>` +
+                    `<td class="num">${esc(item.cantidad)}</td>`,
+                    item.neto,
+                    item.iva,
+                    item.total
+                )).join('');
 
             const totalMes = this.filaMontosFlete(
-                `<td colspan="5" class="total-label">Total ${this.escaparHtml(mes.nombre)}</td>`,
+                `<td colspan="7" class="total-label">${multiple ? `Total ${esc(mes.nombre)}` : 'TOTAL'}</td>`,
                 mes.neto,
                 mes.iva,
                 mes.total,
@@ -2422,7 +2412,7 @@ class PdfGenerator {
 
             return `
                 <div class="mes-bloque">
-                <h3 class="mes-titulo">${this.escaparHtml(mes.nombre)}</h3>
+                ${multiple ? `<h3 class="mes-titulo">${esc(mes.nombre)}</h3>` : ''}
                 <table class="table">
                     <thead>
                         <tr>
@@ -2431,6 +2421,8 @@ class PdfGenerator {
                             <th>NÚMERO</th>
                             <th>CLIENTE</th>
                             <th>CUIT/DNI</th>
+                            <th>DETALLE</th>
+                            <th>CANT.</th>
                             <th>NETO</th>
                             <th>IVA</th>
                             <th>TOTAL</th>
@@ -2445,20 +2437,52 @@ class PdfGenerator {
             `;
         }).join('');
 
-        const notaMixtas = datos.hayMixtas
-            ? '<p class="nota-mixta">* El comprobante también incluye mercadería. El neto, el IVA y el total de la fila corresponden solo al flete.</p>'
-            : '';
+        let resumenFinal = '';
+        if (multiple) {
+            const filasResumen = datos.meses.map((mes) => this.filaMontosFlete(
+                `<td>${esc(mes.nombre)}</td><td class="num">${mes.cantidad}</td>`,
+                mes.neto,
+                mes.iva,
+                mes.total
+            )).join('');
+            const totalGeneral = this.filaMontosFlete(
+                `<td>TOTAL GENERAL</td><td class="num">${datos.cantidadComprobantes || 0}</td>`,
+                datos.totales.neto,
+                datos.totales.iva,
+                datos.totales.total,
+                'total-row'
+            );
+            resumenFinal = `
+                <div class="resumen-final">
+                <h3 class="seccion-titulo">Resumen de los meses elegidos y total general</h3>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>MES</th>
+                            <th>COMPROBANTES</th>
+                            <th>NETO</th>
+                            <th>IVA</th>
+                            <th>TOTAL</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filasResumen}
+                        ${totalGeneral}
+                    </tbody>
+                </table>
+                </div>
+            `;
+        }
 
         const avisoDatos = datos.avisoDatos
-            ? `<div class="aviso-datos"><strong>Atención:</strong> ${this.escaparHtml(datos.avisoDatos)}</div>`
+            ? `<div class="aviso-datos"><strong>Atención:</strong> ${esc(datos.avisoDatos)}</div>`
             : '';
 
         reemplazar('{{aviso_datos}}', avisoDatos);
-        reemplazar('{{periodo}}', this.escaparHtml(datos.periodoTexto || ''));
+        reemplazar('{{periodo}}', esc(datos.periodoTexto || ''));
         reemplazar('{{cantidad_comprobantes}}', String(datos.cantidadComprobantes || 0));
-        reemplazar('{{resumen}}', resumenHTML);
         reemplazar('{{secciones}}', seccionesHTML);
-        reemplazar('{{nota_mixtas}}', notaMixtas);
+        reemplazar('{{resumen_final}}', resumenFinal);
 
         return await this.generatePdfFromHtml(htmlTemplate, {
             landscape: true,
