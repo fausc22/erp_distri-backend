@@ -175,11 +175,27 @@ function pesosDesdeCentavos(centavos) {
   return centavos / 100;
 }
 
+/**
+ * Si el período ya terminó pero la última venta cargada es anterior a su fin, el PDF avisa:
+ * los meses sin comprobantes pueden ser meses sin datos en esa base, no meses sin fletes.
+ */
+function avisoDatosIncompletos(ultimaVenta, periodo, hoy) {
+  const ultima = String(ultimaVenta || '').slice(0, 10);
+  const actual = String(hoy || '').slice(0, 10);
+  if (!ultima) {
+    return 'La base consultada no tiene ventas facturadas cargadas.';
+  }
+  if (ultima >= periodo.hasta || periodo.hasta >= actual) return '';
+  return `Las ventas cargadas en esta base llegan hasta el ${formatearDia(ultima)}. ` +
+    'Los días y meses posteriores figuran sin comprobantes porque no hay datos, no porque no haya fletes.';
+}
+
 module.exports = {
   ES_LINEA_FLETE_SQL,
   MESES,
   resolverPeriodoFletes,
   armarListadoFletes,
   pesosDesdeCentavos,
+  avisoDatosIncompletos,
   aCentavos
 };

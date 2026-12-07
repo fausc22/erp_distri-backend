@@ -2449,6 +2449,11 @@ class PdfGenerator {
             ? '<p class="nota-mixta">* El comprobante también incluye mercadería. El neto, el IVA y el total de la fila corresponden solo al flete.</p>'
             : '';
 
+        const avisoDatos = datos.avisoDatos
+            ? `<div class="aviso-datos"><strong>Atención:</strong> ${this.escaparHtml(datos.avisoDatos)}</div>`
+            : '';
+
+        reemplazar('{{aviso_datos}}', avisoDatos);
         reemplazar('{{periodo}}', this.escaparHtml(datos.periodoTexto || ''));
         reemplazar('{{cantidad_comprobantes}}', String(datos.cantidadComprobantes || 0));
         reemplazar('{{resumen}}', resumenHTML);

@@ -8,7 +8,8 @@ const {
     ES_LINEA_FLETE_SQL,
     resolverPeriodoFletes,
     armarListadoFletes,
-    pesosDesdeCentavos
+    pesosDesdeCentavos,
+    avisoDatosIncompletos
 } = require('../listados/fletes');
 
 /** Excluye productos cuyo nombre contiene "flete" (servicios internos, no mercadería de listados). */
@@ -243,11 +244,14 @@ const generarPdfReporteFletes = async (req, res) => {
         const comprobantes = await queryPromise(query, [periodo.desde, periodo.hasta]);
         console.log(`📊 Se encontraron ${comprobantes.length} comprobantes con flete`);
 
-        if (comprobantes.length === 0) {
-            return res.status(404).json({
-                error: 'No se encontraron fletes facturados para el período seleccionado'
-            });
-        }
+        // Fecha de la última venta cargada: distingue "no hubo fletes" de "no hay datos de ese mes".
+        const [ultimaFila] = await queryPromise(
+            `SELECT DATE_FORMAT(MAX(DATE(fecha)), '%Y-%m-%d') AS ultima FROM ventas WHERE estado = 'Facturada'`
+        );
+        const hoy = new Date();
+        const hoyIso = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+        const avisoDatos = avisoDatosIncompletos(ultimaFila && ultimaFila.ultima, periodo, hoyIso);
+        if (avisoDatos) console.warn(`⚠️ Listado de Fletes: ${avisoDatos}`);
 
         const listado = armarListadoFletes(comprobantes, periodo);
         const aPesos = (bloque) => ({
@@ -261,6 +265,7 @@ const generarPdfReporteFletes = async (req, res) => {
             periodoTexto: periodo.periodoTexto,
             cantidadComprobantes: listado.cantidadComprobantes,
             hayMixtas: listado.hayMixtas,
+            avisoDatos,
             resumen: listado.meses.map(aPesos),
             meses: listado.meses.map((m) => ({
                     ...aPesos(m),

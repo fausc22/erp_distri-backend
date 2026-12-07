@@ -119,3 +119,15 @@ test('arma el resumen por mes, resta la nota de crédito y marca la factura mixt
   assert.equal(listado.total, 121000 - 12161 + 5000);
   assert.equal(listado.hayMixtas, true);
 });
+
+test('avisa cuando la base termina antes del fin de un período ya cerrado', () => {
+  const { avisoDatosIncompletos } = require('../listados/fletes');
+  const periodo = resolverPeriodoFletes({ mesDesde: 9, anioDesde: 2026, mesHasta: 11, anioHasta: 2026 });
+
+  assert.match(avisoDatosIncompletos('2026-09-02', periodo, '2026-12-07'), /hasta el 2\/9\/2026/);
+  assert.equal(avisoDatosIncompletos('2026-11-30', periodo, '2026-12-07'), '');
+  assert.equal(avisoDatosIncompletos('2026-12-05', periodo, '2026-12-07'), '');
+  // Período en curso: no es un dato faltante, todavía no terminó
+  assert.equal(avisoDatosIncompletos('2026-09-02', periodo, '2026-11-10'), '');
+  assert.match(avisoDatosIncompletos('', periodo, '2026-12-07'), /no tiene ventas/);
+});
