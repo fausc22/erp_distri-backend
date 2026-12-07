@@ -1,0 +1,184 @@
+const { moneyToCents, compararFilasLibroIva } = require('../consultas/vistas');
+
+const MESES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+];
+
+/** Línea de flete: el nombre lo dice, o el producto plantilla aunque la descripción se haya editado. */
+const ES_LINEA_FLETE_SQL = `(
+  UPPER(COALESCE(vc.producto_nombre, '')) LIKE '%FLETE%'
+  OR UPPER(TRIM(COALESCE(p.nombre, ''))) = 'FLETE DE HACIENDA'
+)`;
+
+const MAX_MESES = 12;
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function ultimoDiaMes(anio, mes) {
+  return new Date(anio, mes, 0).getDate();
+}
+
+function entero(valor) {
+  const n = Number(valor);
+  return Number.isInteger(n) ? n : NaN;
+}
+
+function aCentavos(valor) {
+  if (valor === null || valor === undefined || valor === '') return 0;
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return 0;
+  const exacto = moneyToCents(n.toFixed(2));
+  return exacto === null ? 0 : exacto;
+}
+
+function esNotaCredito(tipoDoc) {
+  const tipo = String(tipoDoc || 'FACTURA').trim().toUpperCase().replace(/\s+/g, '_');
+  return tipo === 'NOTA_CREDITO' || tipo === 'NOTA_DE_CREDITO';
+}
+
+function nombreComprobante(tipoDocRaw, tipoFRaw) {
+  const tipoDoc = String(tipoDocRaw || '').trim().toUpperCase();
+  const tipoF = String(tipoFRaw || '').trim().toUpperCase();
+  if (tipoDoc === 'NOTA_DEBITO' || tipoDoc === 'NOTA DEBITO') {
+    return `NOTA DE DÉBITO ${tipoF}`.trim();
+  }
+  if (tipoDoc === 'NOTA_CREDITO' || tipoDoc === 'NOTA CREDITO') {
+    return `NOTA DE CRÉDITO ${tipoF}`.trim();
+  }
+  if (tipoDoc === 'FACTURA' || !tipoDoc) {
+    return `FACTURA ${tipoF}`.trim();
+  }
+  return `${tipoDoc.replace(/_/g, ' ')} ${tipoF}`.trim();
+}
+
+function formatearDia(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return iso || '';
+  return `${Number(m[3])}/${Number(m[2])}/${m[1]}`;
+}
+
+/**
+ * Acepta un mes (mes + anio) o un rango (mesDesde/anioDesde/mesHasta/anioHasta).
+ * El fin es el último día del mes final.
+ */
+function resolverPeriodoFletes(body) {
+  const b = body || {};
+  const unSoloMes = b.mes != null && b.anio != null && b.mesDesde == null && b.mesHasta == null;
+
+  const mesDesde = entero(unSoloMes ? b.mes : (b.mesDesde ?? b.mes));
+  const anioDesde = entero(unSoloMes ? b.anio : (b.anioDesde ?? b.anio));
+  const mesHasta = entero(unSoloMes ? b.mes : (b.mesHasta ?? b.mesDesde ?? b.mes));
+  const anioHasta = entero(unSoloMes ? b.anio : (b.anioHasta ?? b.anioDesde ?? b.anio));
+
+  const mesOk = (m) => Number.isInteger(m) && m >= 1 && m <= 12;
+  const anioOk = (a) => Number.isInteger(a) && a >= 2000 && a <= 2100;
+  if (!mesOk(mesDesde) || !mesOk(mesHasta) || !anioOk(anioDesde) || !anioOk(anioHasta)) {
+    return { error: 'Debe indicar mes y año de inicio y de fin' };
+  }
+
+  const desdeIndex = anioDesde * 12 + mesDesde;
+  const hastaIndex = anioHasta * 12 + mesHasta;
+  if (hastaIndex < desdeIndex) {
+    return { error: 'El mes final es anterior al mes inicial' };
+  }
+  const cantidadMeses = hastaIndex - desdeIndex + 1;
+  if (cantidadMeses > MAX_MESES) {
+    return { error: `El período no puede superar ${MAX_MESES} meses` };
+  }
+
+  const desde = `${anioDesde}-${pad2(mesDesde)}-01`;
+  const hasta = `${anioHasta}-${pad2(mesHasta)}-${pad2(ultimoDiaMes(anioHasta, mesHasta))}`;
+
+  const meses = [];
+  let anio = anioDesde;
+  let mes = mesDesde;
+  while (anio * 12 + mes <= hastaIndex) {
+    meses.push({
+      anio,
+      mes,
+      clave: `${anio}-${pad2(mes)}`,
+      nombre: `${MESES[mes - 1]} ${anio}`
+    });
+    mes += 1;
+    if (mes > 12) {
+      mes = 1;
+      anio += 1;
+    }
+  }
+
+  const periodoTexto = cantidadMeses === 1
+    ? `${MESES[mesDesde - 1]} ${anioDesde}`
+    : `${formatearDia(desde)} al ${formatearDia(hasta)}`;
+
+  return { desde, hasta, meses, periodoTexto, mesDesde, anioDesde, mesHasta, anioHasta };
+}
+
+function sumar(items, campo) {
+  return items.reduce((acc, item) => acc + item[campo], 0);
+}
+
+/**
+ * Agrupa comprobantes por mes. Los importes entran sin signo y la nota de crédito resta.
+ * `lineas_otras` > 0 marca factura mixta: la fila igual informa solo el flete.
+ */
+function armarListadoFletes(filas, periodo) {
+  const porMes = new Map(periodo.meses.map((m) => [m.clave, []]));
+
+  const ordenadas = [...(filas || [])].sort(compararFilasLibroIva);
+  for (const fila of ordenadas) {
+    const lista = porMes.get(String(fila.periodo || '').slice(0, 7));
+    if (!lista) continue;
+
+    const signo = esNotaCredito(fila.tipo_doc) ? -1 : 1;
+    const neto = aCentavos(fila.neto) * signo;
+    const iva = aCentavos(fila.iva) * signo;
+    lista.push({
+      fecha: fila.fecha,
+      comprobante: nombreComprobante(fila.tipo_doc, fila.tipo_f),
+      numero: fila.numero_factura || '-',
+      cliente: fila.cliente_nombre || 'Sin nombre',
+      cuit: fila.cliente_cuit || '-',
+      neto,
+      iva,
+      total: neto + iva,
+      mixta: Number(fila.lineas_otras) > 0
+    });
+  }
+
+  const meses = periodo.meses.map((m) => {
+    const comprobantes = porMes.get(m.clave) || [];
+    return {
+      ...m,
+      comprobantes,
+      cantidad: comprobantes.length,
+      neto: sumar(comprobantes, 'neto'),
+      iva: sumar(comprobantes, 'iva'),
+      total: sumar(comprobantes, 'total')
+    };
+  });
+
+  return {
+    meses,
+    cantidadComprobantes: sumar(meses, 'cantidad'),
+    neto: sumar(meses, 'neto'),
+    iva: sumar(meses, 'iva'),
+    total: sumar(meses, 'total'),
+    hayMixtas: meses.some((m) => m.comprobantes.some((c) => c.mixta))
+  };
+}
+
+function pesosDesdeCentavos(centavos) {
+  return centavos / 100;
+}
+
+module.exports = {
+  ES_LINEA_FLETE_SQL,
+  MESES,
+  resolverPeriodoFletes,
+  armarListadoFletes,
+  pesosDesdeCentavos,
+  aCentavos
+};

@@ -4,6 +4,12 @@ const { auditarOperacion } = require('../middlewares/auditoriaMiddleware');
 const { resolvePorcentajeIva } = require('../utils/rounding');
 const { fetchProyeccion } = require('../consultas/proyeccion');
 const { libroIvaRevision, sumMoneyField, compararFilasLibroIva } = require('../consultas/vistas');
+const {
+    ES_LINEA_FLETE_SQL,
+    resolverPeriodoFletes,
+    armarListadoFletes,
+    pesosDesdeCentavos
+} = require('../listados/fletes');
 
 /** Excluye productos cuyo nombre contiene "flete" (servicios internos, no mercadería de listados). */
 const SQL_EXCLUIR_FLETE_PRODUCTO = `AND UPPER(p.nombre) NOT LIKE '%FLETE%'`;
@@ -20,22 +26,6 @@ const queryPromise = (query, params = []) => {
             else resolve(results);
         });
     });
-};
-
-const obtenerNombreComprobante = (tipoDocRaw, tipoFRaw) => {
-    const tipoDoc = (tipoDocRaw || '').toString().trim().toUpperCase();
-    const tipoF = (tipoFRaw || '').toString().trim().toUpperCase();
-
-    if (tipoDoc === 'NOTA_DEBITO' || tipoDoc === 'NOTA DEBITO') {
-        return `NOTA DE DÉBITO ${tipoF}`.trim();
-    }
-    if (tipoDoc === 'NOTA_CREDITO' || tipoDoc === 'NOTA CREDITO') {
-        return `NOTA DE CRÉDITO ${tipoF}`.trim();
-    }
-    if (tipoDoc === 'FACTURA' || !tipoDoc) {
-        return `FACTURA ${tipoF}`.trim();
-    }
-    return `${tipoDoc.replace(/_/g, ' ')} ${tipoF}`.trim();
 };
 
 // Generar PDF del Libro IVA
@@ -199,126 +189,114 @@ const generarPdfLibroIva = async (req, res) => {
     }
 };
 
-// Generar PDF de Reporte mensual de Fletes (líneas con LIKE '%FLETE%')
+// Listado de fletes por rango de meses. Una fila por comprobante, solo el importe de las líneas de flete.
 const generarPdfReporteFletes = async (req, res) => {
-    const { mes, anio } = req.body;
-
-    if (!mes || !anio) {
-        return res.status(400).json({ error: "Debe especificar mes y año" });
+    const periodo = resolverPeriodoFletes(req.body);
+    if (periodo.error) {
+        return res.status(400).json({ error: periodo.error });
     }
 
     try {
-        console.log(`📄 Generando Reporte de Fletes para ${mes}/${anio}...`);
+        console.log(`📄 Generando Listado de Fletes ${periodo.desde} a ${periodo.hasta}...`);
         const startTime = Date.now();
-
-        const primerDia = `${anio}-${String(mes).padStart(2, '0')}-01`;
-        const ultimoDia = new Date(anio, mes, 0).getDate();
-        const ultimaFecha = `${anio}-${String(mes).padStart(2, '0')}-${ultimoDia}`;
 
         const query = `
             SELECT
                 v.id AS venta_id,
-                ${FECHA_LISTADO_FMT} AS fecha_fiscal,
+                DATE_FORMAT(DATE(v.fecha), '%Y-%m-%d') AS fecha,
+                DATE_FORMAT(DATE(v.fecha), '%Y-%m') AS periodo,
                 v.numero_factura,
                 v.tipo_f,
                 v.tipo_doc,
                 v.cliente_nombre,
                 v.cliente_cuit,
-                vc.producto_nombre,
-                vc.cantidad,
-                vc.subtotal,
-                vc.iva
-            FROM ventas_cont vc
-            INNER JOIN ventas v ON v.id = vc.venta_id
+                SUM(CASE WHEN ${ES_LINEA_FLETE_SQL} THEN COALESCE(vc.subtotal, 0) ELSE 0 END) AS neto,
+                SUM(CASE WHEN ${ES_LINEA_FLETE_SQL} THEN COALESCE(vc.iva, 0) ELSE 0 END) AS iva,
+                SUM(CASE WHEN ${ES_LINEA_FLETE_SQL} THEN 1 ELSE 0 END) AS lineas_flete,
+                SUM(CASE WHEN NOT (${ES_LINEA_FLETE_SQL}) THEN 1 ELSE 0 END) AS lineas_otras
+            FROM ventas v
+            INNER JOIN ventas_cont vc ON vc.venta_id = v.id
+            LEFT JOIN productos p ON p.id = vc.producto_id
             WHERE ${FECHA_LISTADO_SQL} BETWEEN ? AND ?
-                AND (v.tipo_f = 'A' OR v.tipo_f = 'B')
+                AND v.estado = 'Facturada'
+                AND UPPER(TRIM(COALESCE(v.tipo_f, ''))) IN ('A', 'B')
                 AND UPPER(TRIM(COALESCE(v.tipo_doc, 'FACTURA'))) IN ('FACTURA', 'NOTA_DEBITO', 'NOTA_CREDITO')
-                AND UPPER(vc.producto_nombre) LIKE '%FLETE%'
-            ORDER BY
-                ${FECHA_LISTADO_SQL} ASC,
-                CASE
-                    WHEN UPPER(TRIM(v.tipo_doc)) = 'FACTURA' THEN 1
-                    WHEN UPPER(TRIM(v.tipo_doc)) = 'NOTA_DEBITO' THEN 2
-                    WHEN UPPER(TRIM(v.tipo_doc)) = 'NOTA_CREDITO' THEN 3
-                    ELSE 9
-                END ASC,
-                v.numero_factura ASC,
-                vc.id ASC
+            GROUP BY
+                v.id,
+                DATE_FORMAT(DATE(v.fecha), '%Y-%m-%d'),
+                DATE_FORMAT(DATE(v.fecha), '%Y-%m'),
+                v.numero_factura,
+                v.tipo_f,
+                v.tipo_doc,
+                v.cliente_nombre,
+                v.cliente_cuit
+            HAVING lineas_flete > 0
         `;
 
-        const lineasFlete = await queryPromise(query, [primerDia, ultimaFecha]);
+        const comprobantes = await queryPromise(query, [periodo.desde, periodo.hasta]);
+        console.log(`📊 Se encontraron ${comprobantes.length} comprobantes con flete`);
 
-        console.log(`📊 Se encontraron ${lineasFlete.length} líneas de flete para el período`);
-
-        if (lineasFlete.length === 0) {
+        if (comprobantes.length === 0) {
             return res.status(404).json({
-                error: "No se encontraron líneas de flete para el período seleccionado"
+                error: 'No se encontraron fletes facturados para el período seleccionado'
             });
         }
 
-        const lineasFormateadas = lineasFlete.map(item => {
-            const tipoDoc = (item.tipo_doc || 'FACTURA').toString().trim().toUpperCase();
-            const multiplicador = tipoDoc === 'NOTA_CREDITO' ? -1 : 1;
-
-            const neto = (parseFloat(item.subtotal) || 0) * multiplicador;
-            const iva = (parseFloat(item.iva) || 0) * multiplicador;
-            const total = neto + iva;
-
-            return {
-                fecha: item.fecha_fiscal,
-                comprobante: obtenerNombreComprobante(item.tipo_doc, item.tipo_f),
-                numero: item.numero_factura || '-',
-                cliente: item.cliente_nombre || 'Sin nombre',
-                cuit: item.cliente_cuit || '-',
-                producto: item.producto_nombre || 'FLETE',
-                cantidad: parseFloat(item.cantidad) || 0,
-                neto,
-                iva,
-                total
-            };
+        const listado = armarListadoFletes(comprobantes, periodo);
+        const aPesos = (bloque) => ({
+            ...bloque,
+            neto: pesosDesdeCentavos(bloque.neto),
+            iva: pesosDesdeCentavos(bloque.iva),
+            total: pesosDesdeCentavos(bloque.total)
         });
 
-        const totales = lineasFormateadas.reduce((acc, item) => ({
-            neto: acc.neto + item.neto,
-            iva: acc.iva + item.iva,
-            total: acc.total + item.total
-        }), { neto: 0, iva: 0, total: 0 });
-
-        const cantidadComprobantes = new Set(lineasFlete.map(item => item.venta_id)).size;
-
         const pdfBuffer = await pdfGenerator.generarReporteFletes({
-            mes,
-            anio,
-            lineas: lineasFormateadas,
-            totales,
-            cantidadComprobantes
+            periodoTexto: periodo.periodoTexto,
+            cantidadComprobantes: listado.cantidadComprobantes,
+            hayMixtas: listado.hayMixtas,
+            resumen: listado.meses.map(aPesos),
+            meses: listado.meses
+                .filter((m) => m.cantidad > 0)
+                .map((m) => ({
+                    ...aPesos(m),
+                    comprobantes: m.comprobantes.map((c) => ({
+                        ...c,
+                        neto: pesosDesdeCentavos(c.neto),
+                        iva: pesosDesdeCentavos(c.iva),
+                        total: pesosDesdeCentavos(c.total)
+                    }))
+                })),
+            totales: {
+                neto: pesosDesdeCentavos(listado.neto),
+                iva: pesosDesdeCentavos(listado.iva),
+                total: pesosDesdeCentavos(listado.total)
+            }
         });
 
         const generationTime = Date.now() - startTime;
-        console.log(`✅ Reporte de Fletes generado en ${generationTime}ms`);
+        console.log(`✅ Listado de Fletes generado en ${generationTime}ms`);
 
         await auditarOperacion(req, {
             accion: 'EXPORT',
             tabla: 'ventas',
-            detallesAdicionales: `Reporte de Fletes generado - ${mes}/${anio} - ${lineasFlete.length} líneas en ${generationTime}ms`
+            detallesAdicionales: `Listado de Fletes generado - ${periodo.desde} a ${periodo.hasta} - ${listado.cantidadComprobantes} comprobantes en ${generationTime}ms`
         });
 
-        res.setHeader("Content-Type", "application/pdf");
-        res.setHeader("Content-Disposition", `inline; filename="Reporte_Fletes_${mes}_${anio}.pdf"`);
+        const archivo = `Listado_Fletes_${periodo.desde}_a_${periodo.hasta}.pdf`;
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${archivo}"`);
         res.end(pdfBuffer);
-
-        console.log('✅ Reporte de Fletes enviado exitosamente');
     } catch (error) {
-        console.error("❌ Error generando Reporte de Fletes:", error);
+        console.error('❌ Error generando Listado de Fletes:', error);
 
         await auditarOperacion(req, {
             accion: 'EXPORT',
             tabla: 'ventas',
-            detallesAdicionales: `Error generando Reporte de Fletes: ${error.message}`
+            detallesAdicionales: `Error generando Listado de Fletes: ${error.message}`
         });
 
         res.status(500).json({
-            error: "Error al generar el Reporte de Fletes",
+            error: 'Error al generar el Listado de Fletes',
             details: process.env.NODE_ENV === 'development' ? error.message : undefined
         });
     }

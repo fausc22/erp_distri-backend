@@ -2351,7 +2351,23 @@ class PdfGenerator {
         return await this.generatePdfFromHtml(htmlTemplate);
     }
 
-    // ✅ GENERAR PDF - Reporte mensual de fletes
+    escaparHtml(valor) {
+        return String(valor ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    filaMontosFlete(celdasAntes, neto, iva, total, clase) {
+        const claseFila = clase ? ` class="${clase}"` : '';
+        const montos = [neto, iva, total].map((valor) =>
+            `<td class="num">$ ${this.formatearMoneda(valor)}</td>`
+        ).join('');
+        return `<tr${claseFila}>${celdasAntes}${montos}</tr>`;
+    }
+
+    // Listado de fletes: resumen por mes y detalle por comprobante.
     async generarReporteFletes(datos) {
         const templatePath = path.join(this.templatesPath, 'reporte_fletes.html');
 
@@ -2360,39 +2376,77 @@ class PdfGenerator {
         }
 
         let htmlTemplate = fs.readFileSync(templatePath, 'utf8');
+        const reemplazar = (token, valor) => {
+            htmlTemplate = htmlTemplate.split(token).join(valor);
+        };
 
-        const mesesNombres = [
-            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
-        ];
-        const mesNombre = mesesNombres[parseInt(datos.mes) - 1];
+        const filaResumen = (mes) => this.filaMontosFlete(
+            `<td>${this.escaparHtml(mes.nombre)}</td><td class="num">${mes.cantidad}</td>`,
+            mes.neto,
+            mes.iva,
+            mes.total
+        );
 
-        htmlTemplate = htmlTemplate
-            .replace(/{{mes}}/g, mesNombre)
-            .replace(/{{anio}}/g, datos.anio)
-            .replace(/{{cantidad_comprobantes}}/g, String(datos.cantidadComprobantes || 0))
-            .replace(/{{cantidad_lineas}}/g, String((datos.lineas || []).length));
+        const resumenHTML = (datos.resumen || []).map(filaResumen).join('') + this.filaMontosFlete(
+            `<td>TOTAL</td><td class="num">${datos.cantidadComprobantes || 0}</td>`,
+            datos.totales.neto,
+            datos.totales.iva,
+            datos.totales.total,
+            'total-row'
+        );
 
-        const itemsHTML = (datos.lineas || []).map(item => `
-            <tr>
-                <td>${this.formatearFecha(item.fecha)}</td>
-                <td>${item.comprobante}</td>
-                <td>${item.numero}</td>
-                <td>${item.cliente}</td>
-                <td>${item.cuit}</td>
-                <td>${item.producto}</td>
-                <td style="text-align: right; white-space: nowrap;">${(parseFloat(item.cantidad) || 0).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
-                <td style="text-align: right; white-space: nowrap;">$ ${this.formatearMoneda(item.neto)}</td>
-                <td style="text-align: right; white-space: nowrap;">$ ${this.formatearMoneda(item.iva)}</td>
-                <td style="text-align: right; white-space: nowrap;">$ ${this.formatearMoneda(item.total)}</td>
-            </tr>
-        `).join('');
+        const seccionesHTML = (datos.meses || []).map((mes) => {
+            const filas = mes.comprobantes.map((item) => this.filaMontosFlete(
+                `<td>${this.escaparHtml(this.formatearFecha(item.fecha))}</td>` +
+                `<td>${this.escaparHtml(item.comprobante)}${item.mixta ? ' *' : ''}</td>` +
+                `<td>${this.escaparHtml(item.numero)}</td>` +
+                `<td>${this.escaparHtml(item.cliente)}</td>` +
+                `<td>${this.escaparHtml(item.cuit)}</td>`,
+                item.neto,
+                item.iva,
+                item.total
+            )).join('');
 
-        htmlTemplate = htmlTemplate
-            .replace(/{{items}}/g, itemsHTML)
-            .replace(/{{total_neto}}/g, this.formatearMoneda(datos.totales.neto))
-            .replace(/{{total_iva}}/g, this.formatearMoneda(datos.totales.iva))
-            .replace(/{{total_total}}/g, this.formatearMoneda(datos.totales.total));
+            const totalMes = this.filaMontosFlete(
+                `<td colspan="5" class="total-label">Total ${this.escaparHtml(mes.nombre)}</td>`,
+                mes.neto,
+                mes.iva,
+                mes.total,
+                'total-row'
+            );
+
+            return `
+                <h3 class="mes-titulo">${this.escaparHtml(mes.nombre)}</h3>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>FECHA</th>
+                            <th>COMPROBANTE</th>
+                            <th>NÚMERO</th>
+                            <th>CLIENTE</th>
+                            <th>CUIT/DNI</th>
+                            <th>NETO</th>
+                            <th>IVA</th>
+                            <th>TOTAL</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filas}
+                        ${totalMes}
+                    </tbody>
+                </table>
+            `;
+        }).join('');
+
+        const notaMixtas = datos.hayMixtas
+            ? '<p class="nota-mixta">* El comprobante también incluye mercadería. El neto, el IVA y el total de la fila corresponden solo al flete.</p>'
+            : '';
+
+        reemplazar('{{periodo}}', this.escaparHtml(datos.periodoTexto || ''));
+        reemplazar('{{cantidad_comprobantes}}', String(datos.cantidadComprobantes || 0));
+        reemplazar('{{resumen}}', resumenHTML);
+        reemplazar('{{secciones}}', seccionesHTML);
+        reemplazar('{{nota_mixtas}}', notaMixtas);
 
         return await this.generatePdfFromHtml(htmlTemplate);
     }
