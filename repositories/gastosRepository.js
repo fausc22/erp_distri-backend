@@ -9,11 +9,33 @@ class GastosRepository extends BaseRepository {
     return this.queryOne('SELECT * FROM gastos WHERE id = ?', [id], connection);
   }
 
+  obtenerCuentaForUpdate(cuentaId, connection) {
+    return this.queryOne(
+      'SELECT id, nombre FROM cuenta_fondos WHERE id = ? FOR UPDATE',
+      [cuentaId],
+      connection
+    );
+  }
+
+  listarCategorias(connection = null) {
+    return this.query('SELECT id, nombre, descripcion FROM categorias_gastos ORDER BY nombre ASC', [], connection);
+  }
+
+  insertarCategoria({ nombre, descripcion = null }, connection = null) {
+    return this.insert(
+      'INSERT INTO categorias_gastos (nombre, descripcion) VALUES (?, ?)',
+      [nombre, descripcion],
+      connection
+    );
+  }
+
+  /** `fecha` ('YYYY-MM-DD HH:mm:ss') es la de ocurrencia; sin fecha se usa el momento del registro. */
   async crear(gastoData, connection = null) {
     return this.insert(
       `INSERT INTO gastos (fecha, descripcion, monto, forma_pago, observaciones, empleado_id, cuenta_id)
-       VALUES (NOW(), ?, ?, ?, ?, ?, ?)`,
+       VALUES (COALESCE(?, NOW()), ?, ?, ?, ?, ?, ?)`,
       [
+        gastoData.fecha || null,
         gastoData.descripcion,
         gastoData.monto,
         gastoData.forma_pago,

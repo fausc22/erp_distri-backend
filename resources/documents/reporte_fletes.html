@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>REPORTE FLETES - DISTRIBUIDORA VERTI-MAR</title>
+    <title>LISTADO DE FLETES - DISTRIBUIDORA VERTI-MAR</title>
     <style>
         @page {
             size: A4 landscape;
@@ -25,7 +25,6 @@
             border: 1px solid #000;
             box-sizing: border-box;
         }
-
 
         .brand-bar {
             display: table;
@@ -58,13 +57,6 @@
             object-fit: contain;
         }
 
-        .header {
-            text-align: center;
-            font-size: 18px;
-            font-weight: bold;
-            margin-bottom: 8px;
-        }
-
         .header2 {
             text-align: center;
             font-size: 15px;
@@ -93,11 +85,20 @@
             margin: 3px 0;
         }
 
+        .seccion-titulo,
+        .mes-titulo {
+            font-size: 12px;
+            font-weight: bold;
+            margin: 14px 0 6px;
+            page-break-after: avoid;
+        }
+
         .table {
             width: 100%;
             border-collapse: collapse;
             margin-top: 6px;
             font-size: 9px;
+            page-break-inside: auto;
         }
 
         .table th,
@@ -114,10 +115,58 @@
             text-align: center;
         }
 
+        .table thead {
+            display: table-header-group;
+        }
+
+        .table tr {
+            page-break-inside: avoid;
+        }
+
+        .num {
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .aviso-datos {
+            border: 1px solid #b45309;
+            background-color: #fef3c7;
+            color: #78350f;
+            padding: 8px 10px;
+            margin-bottom: 12px;
+            font-size: 10px;
+            line-height: 1.4;
+        }
+
+        .vacio {
+            text-align: center;
+            font-style: italic;
+            color: #444;
+            padding: 8px;
+        }
+
+        .mes-bloque {
+            margin-top: 12px;
+            page-break-inside: auto;
+        }
+
+        .total-label {
+            text-align: right;
+            font-weight: bold;
+        }
+
         .total-row {
             font-weight: bold;
             background-color: #e8e8e8;
-            border-top: 2px solid #000 !important;
+        }
+
+        .total-row td {
+            border-top: 2px solid #000;
+        }
+
+        .resumen-final {
+            margin-top: 16px;
+            page-break-inside: avoid;
         }
 
         .footer {
@@ -137,44 +186,23 @@
                 <img class="logo-empresa logo-empresa--doc" src="{{logo_empresa}}" alt="Distribuidora Verti-Mar SRL">
             </div>
         </div>
-        <div class="header2">REPORTE MENSUAL DE FLETES</div>
-        <div class="header3">Período: {{mes}}/{{anio}}</div>
+        <div class="header2">LISTADO DE FLETES</div>
+        <div class="header3">Período: {{periodo}}</div>
 
         <div class="info">
             <p><strong>Comprobantes con flete:</strong> {{cantidad_comprobantes}}</p>
-            <p><strong>Líneas de flete incluidas:</strong> {{cantidad_lineas}}</p>
-            <p><strong>Criterio:</strong> solo líneas con producto cuyo nombre contiene "FLETE".</p>
+            <p><strong>Qué incluye:</strong> facturas, notas de débito y notas de crédito A y B, con estado facturada. La fecha es la fecha comercial de la venta.</p>
+            <p><strong>Qué suma:</strong> neto e IVA de las líneas de flete. Una nota de crédito resta. Si el comprobante también tiene mercadería, solo se listan las líneas de flete.</p>
         </div>
 
-        <table class="table">
-            <thead>
-                <tr>
-                    <th>FECHA</th>
-                    <th>COMPROBANTE</th>
-                    <th>NÚMERO</th>
-                    <th>CLIENTE</th>
-                    <th>CUIT/DNI</th>
-                    <th>PRODUCTO FLETE</th>
-                    <th>CANTIDAD</th>
-                    <th>NETO</th>
-                    <th>IVA</th>
-                    <th>TOTAL</th>
-                </tr>
-            </thead>
-            <tbody>
-                {{items}}
-                <tr class="total-row">
-                    <td colspan="7" style="text-align: right; font-weight: bold;">TOTALES:</td>
-                    <td style="text-align: right; white-space: nowrap;">$ {{total_neto}}</td>
-                    <td style="text-align: right; white-space: nowrap;">$ {{total_iva}}</td>
-                    <td style="text-align: right; white-space: nowrap;">$ {{total_total}}</td>
-                </tr>
-            </tbody>
-        </table>
+        {{aviso_datos}}
+
+        {{secciones}}
+
+        {{resumen_final}}
 
         <div class="footer">
-            <p>Reporte de fletes generado electrónicamente - Distribuidora Verti-Mar SRL</p>
-            <p>Montos calculados desde líneas de detalle de venta filtradas por "FLETE".</p>
+            <p>Listado de fletes generado electrónicamente - Distribuidora Verti-Mar SRL</p>
         </div>
     </div>
 </body>

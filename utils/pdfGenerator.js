@@ -316,7 +316,7 @@ class PdfGenerator {
     }
 
     opcionesPdfPagina(pdfOptions) {
-        return {
+        const pagina = {
             format: pdfOptions.format || 'A4',
             printBackground: pdfOptions.printBackground !== false,
             margin: pdfOptions.margin || {
@@ -326,6 +326,9 @@ class PdfGenerator {
                 left: '6mm'
             }
         };
+        if (pdfOptions.landscape) pagina.landscape = true;
+        if (pdfOptions.preferCSSPageSize) pagina.preferCSSPageSize = true;
+        return pagina;
     }
 
     async generatePdfFromHtml(htmlContent, options = {}, sesion = null) {
@@ -2351,7 +2354,24 @@ class PdfGenerator {
         return await this.generatePdfFromHtml(htmlTemplate);
     }
 
-    // ✅ GENERAR PDF - Reporte mensual de fletes
+    escaparHtml(valor) {
+        return String(valor ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    filaMontosFlete(celdasAntes, neto, iva, total, clase) {
+        const claseFila = clase ? ` class="${clase}"` : '';
+        const montos = [neto, iva, total].map((valor) =>
+            `<td class="num">$ ${this.formatearMoneda(valor)}</td>`
+        ).join('');
+        return `<tr${claseFila}>${celdasAntes}${montos}</tr>`;
+    }
+
+    // Listado de fletes: detalle por línea de flete. Con más de un mes agrega, al final,
+    // el resumen de todos los meses elegidos y el total general.
     async generarReporteFletes(datos) {
         const templatePath = path.join(this.templatesPath, 'reporte_fletes.html');
 
@@ -2360,41 +2380,114 @@ class PdfGenerator {
         }
 
         let htmlTemplate = fs.readFileSync(templatePath, 'utf8');
+        const reemplazar = (token, valor) => {
+            htmlTemplate = htmlTemplate.split(token).join(valor);
+        };
+        const multiple = Boolean(datos.multiple);
+        const esc = (v) => this.escaparHtml(v);
 
-        const mesesNombres = [
-            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
-        ];
-        const mesNombre = mesesNombres[parseInt(datos.mes) - 1];
+        const seccionesHTML = (datos.meses || []).map((mes) => {
+            const filas = (mes.lineas || []).length === 0
+                ? '<tr><td class="vacio" colspan="10">Sin fletes en este mes</td></tr>'
+                : mes.lineas.map((item) => this.filaMontosFlete(
+                    `<td>${esc(this.formatearFecha(item.fecha))}</td>` +
+                    `<td>${esc(item.comprobante)}</td>` +
+                    `<td>${esc(item.numero)}</td>` +
+                    `<td>${esc(item.cliente)}</td>` +
+                    `<td>${esc(item.cuit)}</td>` +
+                    `<td>${esc(item.producto)}</td>` +
+                    `<td class="num">${esc(item.cantidad)}</td>`,
+                    item.neto,
+                    item.iva,
+                    item.total
+                )).join('');
 
-        htmlTemplate = htmlTemplate
-            .replace(/{{mes}}/g, mesNombre)
-            .replace(/{{anio}}/g, datos.anio)
-            .replace(/{{cantidad_comprobantes}}/g, String(datos.cantidadComprobantes || 0))
-            .replace(/{{cantidad_lineas}}/g, String((datos.lineas || []).length));
+            const totalMes = this.filaMontosFlete(
+                `<td colspan="7" class="total-label">${multiple ? `Total ${esc(mes.nombre)}` : 'TOTAL'}</td>`,
+                mes.neto,
+                mes.iva,
+                mes.total,
+                'total-row'
+            );
 
-        const itemsHTML = (datos.lineas || []).map(item => `
-            <tr>
-                <td>${this.formatearFecha(item.fecha)}</td>
-                <td>${item.comprobante}</td>
-                <td>${item.numero}</td>
-                <td>${item.cliente}</td>
-                <td>${item.cuit}</td>
-                <td>${item.producto}</td>
-                <td style="text-align: right; white-space: nowrap;">${(parseFloat(item.cantidad) || 0).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
-                <td style="text-align: right; white-space: nowrap;">$ ${this.formatearMoneda(item.neto)}</td>
-                <td style="text-align: right; white-space: nowrap;">$ ${this.formatearMoneda(item.iva)}</td>
-                <td style="text-align: right; white-space: nowrap;">$ ${this.formatearMoneda(item.total)}</td>
-            </tr>
-        `).join('');
+            return `
+                <div class="mes-bloque">
+                ${multiple ? `<h3 class="mes-titulo">${esc(mes.nombre)}</h3>` : ''}
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>FECHA</th>
+                            <th>COMPROBANTE</th>
+                            <th>NÚMERO</th>
+                            <th>CLIENTE</th>
+                            <th>CUIT/DNI</th>
+                            <th>DETALLE</th>
+                            <th>CANT.</th>
+                            <th>NETO</th>
+                            <th>IVA</th>
+                            <th>TOTAL</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filas}
+                        ${totalMes}
+                    </tbody>
+                </table>
+                </div>
+            `;
+        }).join('');
 
-        htmlTemplate = htmlTemplate
-            .replace(/{{items}}/g, itemsHTML)
-            .replace(/{{total_neto}}/g, this.formatearMoneda(datos.totales.neto))
-            .replace(/{{total_iva}}/g, this.formatearMoneda(datos.totales.iva))
-            .replace(/{{total_total}}/g, this.formatearMoneda(datos.totales.total));
+        let resumenFinal = '';
+        if (multiple) {
+            const filasResumen = datos.meses.map((mes) => this.filaMontosFlete(
+                `<td>${esc(mes.nombre)}</td><td class="num">${mes.cantidad}</td>`,
+                mes.neto,
+                mes.iva,
+                mes.total
+            )).join('');
+            const totalGeneral = this.filaMontosFlete(
+                `<td>TOTAL GENERAL</td><td class="num">${datos.cantidadComprobantes || 0}</td>`,
+                datos.totales.neto,
+                datos.totales.iva,
+                datos.totales.total,
+                'total-row'
+            );
+            resumenFinal = `
+                <div class="resumen-final">
+                <h3 class="seccion-titulo">Resumen de los meses elegidos y total general</h3>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>MES</th>
+                            <th>COMPROBANTES</th>
+                            <th>NETO</th>
+                            <th>IVA</th>
+                            <th>TOTAL</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filasResumen}
+                        ${totalGeneral}
+                    </tbody>
+                </table>
+                </div>
+            `;
+        }
 
-        return await this.generatePdfFromHtml(htmlTemplate);
+        const avisoDatos = datos.avisoDatos
+            ? `<div class="aviso-datos"><strong>Atención:</strong> ${esc(datos.avisoDatos)}</div>`
+            : '';
+
+        reemplazar('{{aviso_datos}}', avisoDatos);
+        reemplazar('{{periodo}}', esc(datos.periodoTexto || ''));
+        reemplazar('{{cantidad_comprobantes}}', String(datos.cantidadComprobantes || 0));
+        reemplazar('{{secciones}}', seccionesHTML);
+        reemplazar('{{resumen_final}}', resumenFinal);
+
+        return await this.generatePdfFromHtml(htmlTemplate, {
+            landscape: true,
+            preferCSSPageSize: true
+        });
     }
 
     // ✅ GENERAR PDF - Lista de Precios por Categorías

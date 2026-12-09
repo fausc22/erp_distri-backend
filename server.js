@@ -98,6 +98,7 @@ const corsOptions = {
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-no-compression', 'X-App-Version'],
+    exposedHeaders: ['Content-Disposition', 'X-Listado-Fletes-Version'],
     credentials: true,
     optionsSuccessStatus: 200 // Para navegadores legacy
 };

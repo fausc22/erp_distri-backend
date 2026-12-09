@@ -11,7 +11,7 @@ router.post('/generarpdf-libro-iva',
     listadosController.generarPdfLibroIva
 );
 
-// Ruta para generar PDF del Reporte de Fletes mensual
+// Listado de fletes por rango de meses (también acepta un solo mes)
 router.post('/generarpdf-reporte-fletes',
     requireManager,
     middlewareAuditoria({ accion: 'EXPORT', tabla: 'ventas' }),

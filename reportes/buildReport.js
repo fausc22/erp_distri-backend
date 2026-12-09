@@ -1,4 +1,11 @@
-const { cents, roundedDivision, serialize } = require('./money');
+const { cents, decimal, roundedDivision, serialize } = require('./money');
+const {
+  FUENTES,
+  MOTIVOS_NO_ATRIBUIBLE,
+  costearLineas,
+  resumirRentabilidad,
+  margenPorcentaje,
+} = require('./costing');
 const norm = (value) =>
   String(value ?? '')
     .trim()
@@ -75,6 +82,7 @@ function document(row) {
     provincia: text(row.cliente_provincia, 'Sin provincia'),
     cuenta_id: row.cuenta_id,
     referencia_id: row.referencia_id,
+    referencia_fecha: row.referencia_fecha_fiscal || null,
     total,
     neto,
     iva,
@@ -208,10 +216,32 @@ function buildReport(
         total_linea: (cents(r.subtotal) + cents(r.iva)) * sign,
         es_flete: norm(r.producto_nombre).includes('FLETE'),
         segmento: parent.segmento,
+        tipo: parent.tipo,
+        referencia_id: parent.referencia_id,
+        referencia_fecha: parent.referencia_fecha,
         cliente: parent.cliente,
         vendedor: parent.vendedor,
       };
     });
+  // Rentabilidad: costo de cada línea según la última compra anterior o igual a la fecha del
+  // comprobante (ver costing.js). Si el origen no trae costos, todo queda "sin costo".
+  const costeos = costearLineas(lines, {
+    costos_compra: raw.costos_compra,
+    costos_ficha: raw.costos_ficha,
+  });
+  lines.forEach((line, i) => {
+    const c = costeos[i];
+    const conCosto = [FUENTES.COMPRA, FUENTES.FICHA].includes(c.fuente);
+    line.costo_fuente = c.fuente;
+    line.costo_motivo = c.motivo ?? null;
+    line.costo_unitario = c.costo_unitario;
+    line.costo_total = conCosto ? c.costo_total : null;
+    line.ganancia = conCosto ? line.neto - c.costo_total : null;
+    line.compra_costo_id = c.compra_id;
+    line.compra_costo_fecha = c.fecha_compra;
+    line.compra_costo_proveedor = c.proveedor;
+  });
+  const rentItems = lines.map((linea, i) => ({ linea, costeo: costeos[i] }));
   const products = new Map();
   for (const line of lines) {
     const key = `${line.producto_id ?? `nombre:${line.producto}`}|${line.unidad}`;
@@ -224,6 +254,12 @@ function buildReport(
         neto: 0n,
         iva: 0n,
         total_linea: 0n,
+        neto_verificado: 0n,
+        costo_verificado: 0n,
+        neto_estimado: 0n,
+        costo_estimado: 0n,
+        neto_sin_costo: 0n,
+        neto_no_atribuible: 0n,
         documentos: new Set(),
       });
     const group = products.get(key);
@@ -232,12 +268,45 @@ function buildReport(
     group.iva += line.iva;
     group.total_linea += line.total_linea;
     group.documentos.add(line.documento_id);
+    if (line.costo_fuente === FUENTES.COMPRA) {
+      group.neto_verificado += line.neto;
+      group.costo_verificado += line.costo_total;
+    } else if (line.costo_fuente === FUENTES.FICHA) {
+      group.neto_estimado += line.neto;
+      group.costo_estimado += line.costo_total;
+    } else if (line.costo_fuente === FUENTES.SIN_COSTO)
+      group.neto_sin_costo += line.neto;
+    else group.neto_no_atribuible += line.neto;
   }
+  const fuenteProducto = (r) => {
+    const fuentes = [];
+    if (r.neto_verificado !== 0n || r.costo_verificado !== 0n)
+      fuentes.push(FUENTES.COMPRA);
+    if (r.neto_estimado !== 0n || r.costo_estimado !== 0n)
+      fuentes.push(FUENTES.FICHA);
+    if (r.neto_sin_costo !== 0n) fuentes.push(FUENTES.SIN_COSTO);
+    if (fuentes.length > 1) return 'MIXTO';
+    if (fuentes.length === 1) return fuentes[0];
+    return r.neto_no_atribuible !== 0n
+      ? FUENTES.NO_ATRIBUIBLE
+      : FUENTES.SIN_COSTO;
+  };
   const productRows = [...products.values()]
     .map((r) => ({
       ...r,
       cantidad: (r.cantidad_decimos / 10).toFixed(1),
       documentos: r.documentos.size,
+      ganancia_verificada: r.neto_verificado - r.costo_verificado,
+      margen_verificado: margenPorcentaje(
+        r.neto_verificado - r.costo_verificado,
+        r.neto_verificado
+      ),
+      ganancia_estimada: r.neto_estimado - r.costo_estimado,
+      margen_estimado: margenPorcentaje(
+        r.neto_estimado - r.costo_estimado,
+        r.neto_estimado
+      ),
+      fuente_costo: fuenteProducto(r),
     }))
     .sort(
       (a, b) =>
@@ -374,6 +443,97 @@ function buildReport(
   );
   const expenseTotal = sum(expenses, 'monto');
   const accountRows = [...accounts.values()];
+  // Gastos operativos del período agrupados por categoría (gastos.descripcion guarda la categoría).
+  const expenseGroups = new Map();
+  for (const e of expenses) {
+    const nombre = text(e.descripcion, 'Sin categoría');
+    const id = nombre.toUpperCase();
+    if (!expenseGroups.has(id))
+      expenseGroups.set(id, { id, nombre, monto: 0n, cantidad: 0 });
+    const g = expenseGroups.get(id);
+    g.monto += e.monto;
+    g.cantidad++;
+  }
+  const expensesByCategory = [...expenseGroups.values()].sort((a, b) =>
+    a.monto === b.monto ? a.id.localeCompare(b.id) : a.monto > b.monto ? -1 : 1
+  );
+  const rent = resumirRentabilidad(rentItems);
+  const money = (v) => `$${decimal(v)}`;
+  const grossVerified = rent.cubierto.ganancia;
+  const grossEstimated = rent.cubierto.ganancia + rent.estimado.ganancia;
+  const headerAdjustment = sum(current, 'ajuste_lineas');
+  const unidades = (decimos) => (decimos / 10).toFixed(1);
+  const bucket = (b) => ({
+    neto: b.neto,
+    lineas: b.lineas,
+    unidades: unidades(b.decimos),
+  });
+  const bucketCosto = (b) => ({
+    ...bucket(b),
+    costo: b.costo,
+    ganancia: b.ganancia,
+    margen: margenPorcentaje(b.ganancia, b.neto),
+  });
+  const rentWarnings = [];
+  if (!lines.length)
+    rentWarnings.push('No hay líneas de productos en el período: no hay margen para calcular.');
+  if (rent.sinCosto.lineas)
+    rentWarnings.push(
+      `${rent.sinCosto.lineas} líneas por ${money(rent.sinCosto.neto)} netos no tienen costo (sin compra previa ni costo de ficha). Registrá la compra al proveedor para costearlas.`
+    );
+  if (rent.estimado.lineas)
+    rentWarnings.push(
+      `${rent.estimado.lineas} líneas por ${money(rent.estimado.neto)} netos usan el costo actual de ficha porque no hay compra previa registrada: es una estimación, no un costo verificado.`
+    );
+  if (rent.noAtribuible.lineas)
+    rentWarnings.push(
+      `${rent.noAtribuible.lineas} líneas por ${money(rent.noAtribuible.neto)} netos no son atribuibles a productos (fletes, notas de débito, notas sin referencia o pendientes de clasificar) y quedan fuera del margen.`
+    );
+  if (headerAdjustment !== 0n)
+    rentWarnings.push(
+      `Hay ajustes de cabecera por ${money(headerAdjustment)} (descuentos o redondeos sobre el total) que no se distribuyen a productos: el margen por producto puede estar sobreestimado si son descuentos.`
+    );
+  if (expenseTotal > 0n && !rent.cobertura_completa)
+    rentWarnings.push(
+      'El resultado después de gastos es parcial: la cobertura de costos verificados es incompleta, por lo que no se informa utilidad total.'
+    );
+  const fullProfit =
+    rent.cobertura_completa &&
+    rent.noAtribuible.neto === 0n &&
+    rent.noAtribuible.lineas === 0 &&
+    headerAdjustment === 0n;
+  const rentabilidad = {
+    criterio:
+      'Costo neto (sin IVA) de la última compra no anulada del producto con fecha anterior o igual a la del comprobante. Sin compra previa se usa el costo actual de ficha, siempre marcado como estimación. Costo 0 equivale a sin costo. Las notas de crédito con factura de referencia revierten el costo de esa factura. No se usa ningún margen automático.',
+    verificado: bucketCosto(rent.cubierto),
+    estimado: bucketCosto(rent.estimado),
+    sin_costo: bucket(rent.sinCosto),
+    no_atribuible: {
+      ...bucket(rent.noAtribuible),
+      motivos: Object.entries(rent.noAtribuible.motivos).map(([codigo, m]) => ({
+        codigo,
+        descripcion: MOTIVOS_NO_ATRIBUIBLE[codigo],
+        neto: m.neto,
+        lineas: m.lineas,
+      })),
+    },
+    atribuible: {
+      neto: rent.atribuible.neto,
+      lineas: rent.atribuible.lineas,
+      unidades: unidades(rent.atribuible.decimos),
+    },
+    cobertura: rent.cobertura,
+    cobertura_completa: rent.cobertura_completa,
+    ganancia_bruta_verificada: grossVerified,
+    ganancia_bruta_con_estimacion: grossEstimated,
+    ajuste_cabeceras: headerAdjustment,
+    gastos: expenseTotal,
+    gastos_por_categoria: expensesByCategory,
+    resultado_tras_gastos_verificado: grossVerified - expenseTotal,
+    resultado_tras_gastos_con_estimacion: grossEstimated - expenseTotal,
+    utilidad_total: fullProfit ? grossVerified - expenseTotal : null,
+    advertencias: rentWarnings,
+  };
   const descriptions = {
     SIN_DETALLE: 'Comprobante sin detalle de productos',
     LINEA_SIN_NOMBRE: 'Línea sin descripción',
@@ -449,6 +609,17 @@ function buildReport(
     insights.push(
       'El segmento A/B difiere del libro IVA por el universo de documentos. Consultar conciliación por comprobante.'
     );
+  if (rent.atribuible.lineas) {
+    const verifiedMargin = margenPorcentaje(
+      rent.cubierto.ganancia,
+      rent.cubierto.neto
+    );
+    insights.push(
+      rent.cubierto.lineas
+        ? `Ganancia bruta con costo verificado (compras): ${money(grossVerified)}${verifiedMargin ? ` (margen ${verifiedMargin}%)` : ''}, sobre ${rent.cobertura.importe_verificado ?? '0.0'}% del importe de productos vendidos.${rent.cobertura_completa ? '' : ' El resto no tiene costo verificable; no es la utilidad total.'}`
+        : 'Ningún producto vendido tiene una compra previa registrada: todavía no hay margen verificado. Registrá las compras a proveedores para obtener costos.'
+    );
+  }
   const checks = {
     particion: s.total === s.normal + s.flete + s.pendiente,
     meses: s.total === sum(monthly, 'total'),
@@ -507,10 +678,14 @@ function buildReport(
       compras: purchaseTotal,
       gastos: expenseTotal,
       diferencia: s.total - purchaseTotal - expenseTotal,
-      ganancia: null,
-      motivo:
-        'Sin costos históricos verificables. Facturación menos compras/gastos no equivale a utilidad ni flujo de caja.',
+      // Solo hay utilidad total cuando TODO el importe atribuible tiene compra previa y no hay
+      // fletes, notas ambiguas ni ajustes de cabecera sin atribuir (ver rentabilidad.utilidad_total).
+      ganancia: rentabilidad.utilidad_total,
+      motivo: fullProfit
+        ? 'Ganancia bruta con costos verificados de compras menos gastos operativos del período.'
+        : 'Cobertura de costos incompleta: no se informa utilidad total. Facturación menos compras/gastos no equivale a utilidad ni flujo de caja. Ver rentabilidad.',
     },
+    rentabilidad,
     caja: {
       cuentas: accountRows,
       movimientos: movements,
@@ -534,7 +709,8 @@ function buildReport(
       'Productos: subtotales e IVA guardados, incluye fletes y devoluciones. Los ajustes de cabecera no se distribuyen artificialmente. Cantidades se comparan por unidad.',
       'Conciliación comercial: fecha comercial, estado Facturada/Facturado, subtotal A/B y total para otras letras; notas con vendedor de referencia. Libro IVA: A/B por fecha fiscal, sin filtro de estado, según el listado existente.',
       'Caja: fecha del movimiento y día final completo; transferencias internas separadas. Variación del período, sin afirmar saldo real ni rentabilidad.',
-      'Compras: Registrada y Confirmada; Anulada excluida. Gastos: registros del período. Ganancia histórica no disponible.',
+      'Compras: Registrada y Confirmada; Anulada excluida. Gastos: registros del período.',
+      'Rentabilidad: ingreso neto de líneas sin IVA menos costo neto de la última compra no anulada con fecha igual o anterior al comprobante. Sin compra previa, costo actual de ficha como estimación; costo 0 es sin costo. Fletes, notas de débito, notas sin referencia y pendientes no se atribuyen. Las notas de crédito referenciadas revierten el costo de la factura. Los descuentos o redondeos de cabecera no se distribuyen a productos.',
       'Una lectura consistente de la base; pantalla y PDF utilizan la misma versión temporal. Conciliación aritmética no equivale a auditoría fiscal externa.',
     ],
   });

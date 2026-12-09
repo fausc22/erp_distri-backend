@@ -94,19 +94,24 @@ router.get('/preview-pedido/:pedidoId',
   requireEmployee,
   authorizeRole(['GERENTE', 'VENDEDOR']),
   async (req, res) => {
-    const pedidoId = parseInt(req.params.pedidoId, 10);
-    if (!Number.isInteger(pedidoId) || pedidoId <= 0) {
-      return res.status(400).json({ success: false, message: 'pedidoId inválido' });
+    try {
+      const pedidoId = parseInt(req.params.pedidoId, 10);
+      if (!Number.isInteger(pedidoId) || pedidoId <= 0) {
+        return res.status(400).json({ success: false, message: 'pedidoId inválido' });
+      }
+      const ventaId = await envioService.ventaIdPorPedido(pedidoId);
+      if (!ventaId) {
+        return res.status(404).json({ success: false, message: 'No hay factura asociada a este pedido' });
+      }
+      const preview = await envioService.previewEnvio(ventaId);
+      if (!preview.ok) {
+        return res.status(preview.status || 400).json({ success: false, message: preview.message });
+      }
+      return res.json({ success: true, ventaId, ...sanitizePreviewForRole(preview, req.user?.rol) });
+    } catch (err) {
+      console.error('Error en preview de envío por pedido:', err);
+      return res.status(500).json({ success: false, message: 'No se pudo preparar el envío' });
     }
-    const ventaId = await envioService.ventaIdPorPedido(pedidoId);
-    if (!ventaId) {
-      return res.status(404).json({ success: false, message: 'No hay factura asociada a este pedido' });
-    }
-    const preview = await envioService.previewEnvio(ventaId);
-    if (!preview.ok) {
-      return res.status(preview.status || 400).json({ success: false, message: preview.message });
-    }
-    return res.json({ success: true, ventaId, ...sanitizePreviewForRole(preview, req.user?.rol) });
   }
 );
 

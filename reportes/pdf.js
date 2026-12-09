@@ -59,6 +59,70 @@ function variationLine(comparison) {
   · Variación: <b>${esc(pct)}</b></p>`;
 }
 
+const pct = (value) => (value == null ? '—' : `${value}%`);
+
+/** Rentabilidad: mismas cifras, fuente de costo y advertencias del snapshot que la pantalla. */
+function seccionRentabilidad(d) {
+  const r = d.rentabilidad;
+  if (!r) return '';
+  const filaCosto = (nombre, b, cobertura) => [
+    nombre,
+    money(b.neto),
+    money(b.costo),
+    money(b.ganancia),
+    pct(b.margen),
+    pct(cobertura),
+  ];
+  const topProductos = (d.productos || [])
+    .filter((p) => p.fuente_costo !== 'SIN_COSTO' && p.fuente_costo !== 'NO_ATRIBUIBLE')
+    .slice()
+    .sort((a, b) => Number(b.ganancia_verificada) - Number(a.ganancia_verificada))
+    .slice(0, 10);
+  const parcial = r.utilidad_total == null;
+  return `
+  <h2>Rentabilidad · costo de la última compra</h2>
+  <p class="small muted">${esc(r.criterio)}</p>
+  ${table(
+    ['Origen del costo', 'Ventas netas', 'Costo', 'Ganancia bruta', 'Margen', 'Cobertura del importe'],
+    [
+      filaCosto('Verificado (compras al proveedor)', r.verificado, r.cobertura.importe_verificado),
+      filaCosto('Estimado (costo actual de ficha)', r.estimado, r.cobertura.importe_estimado),
+      ['Sin costo', money(r.sin_costo.neto), '—', '—', '—', pct(r.cobertura.importe_sin_costo)],
+      ['No atribuible a productos', money(r.no_atribuible.neto), '—', '—', '—', '—'],
+    ]
+  )}
+  ${table(
+    ['Concepto', 'Importe'],
+    [
+      ['Ganancia bruta verificada', money(r.ganancia_bruta_verificada)],
+      ['Ganancia bruta con estimación', money(r.ganancia_bruta_con_estimacion)],
+      ['Gastos operativos del período', money(r.gastos)],
+      [
+        parcial ? 'Resultado parcial tras gastos (verificado)' : 'Utilidad del período',
+        money(parcial ? r.resultado_tras_gastos_verificado : r.utilidad_total),
+      ],
+      ['Resultado parcial tras gastos (con estimación)', money(r.resultado_tras_gastos_con_estimacion)],
+    ]
+  )}
+  ${(r.gastos_por_categoria || []).length ? `<h3>Gastos por categoría</h3>${table(
+    ['Categoría', 'Cantidad', 'Importe'],
+    r.gastos_por_categoria.map((g) => [g.nombre, g.cantidad, money(g.monto)])
+  )}` : ''}
+  ${topProductos.length ? `<h3>Productos · mayor ganancia verificada</h3>${table(
+    ['Producto', 'Cantidad', 'Neto verificado', 'Ganancia', 'Margen', 'Costo'],
+    topProductos.map((p) => [
+      p.nombre,
+      p.cantidad,
+      money(p.neto_verificado),
+      money(p.ganancia_verificada),
+      pct(p.margen_verificado),
+      p.fuente_costo,
+    ])
+  )}` : ''}
+  ${(r.advertencias || []).map((w) => `<p class="small">⚠ ${esc(w)}</p>`).join('')}
+  ${parcial ? '<p class="small"><b>No se informa utilidad total:</b> la cobertura de costos verificados es incompleta o hay importes no atribuibles.</p>' : ''}`;
+}
+
 function seccionesComunes(d, s) {
   const meses = (d.meses || []).map(absorverPendienteGrupo);
   const vendedores = d.vendedores || [];
@@ -107,6 +171,7 @@ function seccionesComunes(d, s) {
       money(r.variacion),
     ])
   )}
+  ${seccionRentabilidad(d)}
   <p>Variación de fondos: <b>${esc(money(d.caja?.variacion))}</b></p>`;
 }
 
@@ -268,6 +333,7 @@ function htmlAnnual(d) {
       money(r.variacion),
     ])
   )}
+  ${seccionRentabilidad(d)}
   <p>Variación de fondos: <b>${esc(money(d.caja?.variacion))}</b></p>`;
   return shell(title, body);
 }

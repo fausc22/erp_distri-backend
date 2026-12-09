@@ -226,6 +226,7 @@ async function enviarComprobante(req, { ventaId, canal }) {
         : `Factura enviada por mail a ${destino}`
     };
   } catch (err) {
+    console.error('Error enviando comprobante:', err);
     await registrarEnvio({
       ventaId: venta.id,
       clienteId: cliente.id,
@@ -239,6 +240,8 @@ async function enviarComprobante(req, { ventaId, canal }) {
     const status = err.code === 'WA_DISCONNECTED' ? 503
       : err.code === 'RESEND_MISSING' ? 503
       : err.code === 'BAILEYS_MISSING' ? 503
+      : err.code === 'WA_NOT_FOUND' ? 400
+      : err.code === 'WA_NO_ACK' || err.code === 'WA_REJECTED' ? 502
       : 500;
 
     return {
@@ -251,14 +254,22 @@ async function enviarComprobante(req, { ventaId, canal }) {
 }
 
 /**
- * Resuelve venta_id a partir de pedido_id (factura, no nota).
+ * Resuelve la factura de un pedido.
+ * ventas no tiene pedido_id (la migración M006 no está aplicada).
+ * Se usa el mismo criterio que la facturación: mismo cliente e importe,
+ * y la factura emitida a partir de la fecha del pedido.
  */
 async function ventaIdPorPedido(pedidoId) {
   const [rows] = await dbPool.query(
-    `SELECT id FROM ventas
-     WHERE pedido_id = ?
-       AND (tipo_doc IS NULL OR tipo_doc = '' OR tipo_doc = 'FACTURA')
-     ORDER BY id DESC
+    `SELECT v.id
+     FROM ventas v
+     INNER JOIN pedidos p ON p.id = ?
+     WHERE v.cliente_id = p.cliente_id
+       AND v.cliente_nombre = p.cliente_nombre
+       AND ABS(v.total - p.total) < 0.01
+       AND (v.tipo_doc IS NULL OR v.tipo_doc = '' OR v.tipo_doc = 'FACTURA')
+       AND v.fecha >= DATE_SUB(p.fecha, INTERVAL 2 MINUTE)
+     ORDER BY v.fecha ASC, v.id ASC
      LIMIT 1`,
     [pedidoId]
   );

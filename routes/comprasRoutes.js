@@ -17,6 +17,18 @@ router.get('/obtener-gasto/:gastoId',
     comprasController.obtenerGasto
 );
 
+router.get('/categorias-gasto',
+    requireEmployee,
+    authorizeRole(['GERENTE', 'VENDEDOR']),
+    comprasController.obtenerCategoriasGasto
+);
+
+router.post('/categorias-gasto',
+    requireEmployee,
+    authorizeRole(['GERENTE']),
+    comprasController.crearCategoriaGasto
+);
+
 router.post('/nuevo-gasto', 
     requireEmployee,
     authorizeRole(['GERENTE', 'VENDEDOR']),
@@ -49,6 +61,12 @@ router.get('/obtener-productos-compra/:compraId',
     requireEmployee,
     middlewareAuditoria({ accion: 'VIEW', tabla: 'compras_cont' }),
     comprasController.obtenerProductosCompra
+);
+
+router.get('/ultimos-costos',
+    requireEmployee,
+    authorizeRole(['GERENTE']),
+    comprasController.obtenerUltimosCostos
 );
 
 router.post('/registrarCompra', 

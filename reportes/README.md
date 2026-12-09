@@ -15,13 +15,33 @@ Servicio exclusivo de `/finanzas/reportes`. No modifica el circuito de ventas ni
 - Ticket: solo facturas, promedio final. ND/NC tienen conteos propios. No se mezclan denominadores.
 - Agregados de todas las ciudades/productos, sin LIMIT. Participaciones sobre facturación neta global; si no es positiva, no disponibles. Devoluciones no se descartan.
 - Comparación con período anterior de igual cantidad de días. Si el período seleccionado aún no cerró en Argentina, no se afirma diferencia/porcentaje comparable.
-- Ganancias y saldos reales: `null`, con explicación; no hay costos históricos ni saldo inicial certificado. Diferencia de facturación menos compras/gastos y variación de caja se nombran explícitamente.
+- Saldos reales: `null` (no hay saldo inicial certificado). `resultado.ganancia` solo se informa cuando hay utilidad total verificable (ver "Rentabilidad"); si no, es `null` con explicación. Diferencia de facturación menos compras/gastos y variación de caja se nombran explícitamente y no son utilidad.
 - Compras elegibles Registrada/Confirmada. Transferencias de fondos separadas de ingresos/egresos externos.
 - Conciliación reproduce criterios de los listados actuales sin cambiarlos: A/B fiscal para IVA; base comercial subtotal A/B y total otras letras por fecha comercial, estado Facturada/Facturado y vendedor referenciado para notas. Incluye indicadores booleanos de pertenencia para distinguir cero de exclusión.
 
+## Rentabilidad (`rentabilidad` en la respuesta; módulo puro `costing.js`)
+
+Cruza cada línea de venta con el costo de las compras a proveedores, sin tocar `ventas`/`ventas_cont`. Todo en el mismo snapshot consistente.
+
+- Ingreso: `neto` de la línea (sin IVA, importe guardado). Costo: cantidad × costo neto unitario, en centavos enteros, redondeo half-away-from-zero.
+- Fuente del costo, por línea (`costo_fuente`), en este orden:
+  1. `COMPRA`: último `compras_cont.costo` de una compra Registrada/Confirmada (la Anulada se ignora) del producto con fecha (día) anterior o igual a la fecha de reporte del comprobante. Mismo día: gana la compra más nueva. Un costo 0 en una compra se ignora y se usa la anterior. Es el único costo "verificado".
+  2. `FICHA`: sin compra previa, costo actual de `productos.costo` (> 0). Siempre marcado como estimación.
+  3. `SIN_COSTO`: sin compra previa y costo de ficha 0/ausente, o línea sin producto.
+  Nunca se usa el 25 % automático.
+- `NO_ATRIBUIBLE` (visible, fuera del margen): líneas FLETE, notas de débito, notas de crédito sin factura de referencia y comprobantes pendientes de clasificar. Una factura mixta costea sus líneas de producto y deja la línea FLETE como no atribuible.
+- Nota de crédito con factura de referencia: se costea con la fecha de la factura original (mismo costo) y cantidad/ingreso negativos, de modo que revierte la ganancia de esa factura. Si la factura original es anterior al período, igual se usa su fecha (`referencia_fecha_fiscal`).
+- Descuentos y redondeos de cabecera (`ajuste_cabeceras`, con IVA) no se distribuyen a productos: se informan aparte y el margen por producto puede estar sobreestimado si son descuentos.
+- Cobertura: porcentaje de importe, líneas y unidades verificadas / estimadas / sin costo, sobre lo atribuible a productos.
+- Resultado: `ganancia_bruta_verificada` (solo COMPRA), `ganancia_bruta_con_estimacion`, gastos operativos del período (agrupados por categoría = `gastos.descripcion`) y resultado parcial tras gastos. Las compras de mercadería NO se restan como gasto (su costo ya está en el margen).
+- `utilidad_total` (y `resultado.ganancia`) es `null` salvo que TODO lo atribuible esté verificado por compras, no existan importes no atribuibles y no haya ajustes de cabecera. Mientras la cobertura sea incompleta la interfaz y el PDF muestran "Resultado parcial".
+- Por producto: `neto_verificado`, `ganancia_verificada`, `margen_verificado`, `neto_estimado`, `ganancia_estimada`, `margen_estimado`, `neto_sin_costo`, `fuente_costo` (COMPRA, FICHA, MIXTO, SIN_COSTO, NO_ATRIBUIBLE). Por línea: `costo_fuente`, `costo_unitario`, `costo_total`, `ganancia`, `compra_costo_id`, `compra_costo_fecha`, `compra_costo_proveedor`.
+- No hay backfill: sin compras cargadas para una fecha, el sistema declara estimado o sin costo; no reconstruye historia. La cobertura crece a medida que se registran compras (ver `M020_compras_costos.sql` para los índices de apoyo).
+- Pruebas: `tests/reportesV2.rentabilidad.test.js` (reglas) y el caso MySQL de `tests/reportesV2.mysql.test.js` (consultas contra la BD aislada).
+
 ## Arquitectura
 
-`repository.js`: una conexión InnoDB, REPEATABLE READ, transacción READ ONLY con snapshot consistente; día final completo. Consultas parametrizadas. `buildReport.js`: transformación pura e invariantes de cierre. `money.js`: precisión exacta. `controller.js`: autorización a través de rutas, HTTP y coordinación. `snapshots.js`: almacenamiento temporal por propietario. `pdf.js`: HTML escapado y Chromium sin acceso a recursos externos. Frontend independiente en `FinancialReportsV2.jsx`, dentro de la ruta existente.
+`costing.js`: costeo y cobertura de rentabilidad, puro. `repository.js`: una conexión InnoDB, REPEATABLE READ, transacción READ ONLY con snapshot consistente; día final completo. Consultas parametrizadas. `buildReport.js`: transformación pura e invariantes de cierre. `money.js`: precisión exacta. `controller.js`: autorización a través de rutas, HTTP y coordinación. `snapshots.js`: almacenamiento temporal por propietario. `pdf.js`: HTML escapado y Chromium sin acceso a recursos externos. Frontend independiente en `FinancialReportsV2.jsx`, dentro de la ruta existente.
 
 El corte registrado es el inicio de la lectura consistente. La conciliación aritmética no certifica autorización fiscal ni ausencia de errores en la fuente. Diferencias de cabecera/líneas de hasta $1 se marcan informativas, sin redondear ni eliminarlas; las restantes se priorizan para revisión. El PDF muestra hasta 50 excepciones y 10 ciudades/productos, con límites explícitos; los totales y la pantalla son completos.
 
