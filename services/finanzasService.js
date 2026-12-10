@@ -1176,11 +1176,19 @@ const obtenerAniosDisponibles = (req, res) => {
       });
     }
     
-    const anios = results.map(row => row.anio);
-    
+    const anioActual = new Date().getFullYear();
+    const anios = new Set(
+      results
+        .map((row) => Number(row.anio))
+        .filter((anio) => Number.isInteger(anio))
+    );
+    // El historial llega hasta el último movimiento. Se agregan el año en curso
+    // y los dos siguientes para que los filtros ofrezcan 2027 y 2028.
+    for (let i = 0; i <= 2; i += 1) anios.add(anioActual + i);
+
     res.json({ 
       success: true, 
-      data: anios
+      data: [...anios].sort((a, b) => b - a)
     });
   });
 };
