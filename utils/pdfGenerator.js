@@ -1692,6 +1692,7 @@ class PdfGenerator {
       .replace(/{{fecha}}/g, fechaFormateada)
       .replace(/{{cliente_nombre}}/g, venta.cliente_nombre || 'No informado')
       .replace(/{{cliente_direccion}}/g, venta.cliente_direccion || 'No informado')
+      .replace(/{{cliente_ciudad}}/g, venta.cliente_ciudad || 'No informado')
       .replace(/{{observaciones_html}}/g, observacionesHTML);
 
     // ✅ DETECTAR SI HAY DESCUENTOS
